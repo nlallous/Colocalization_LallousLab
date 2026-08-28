@@ -1,0 +1,341 @@
+# =====================================================================================
+# MED1 / RNAPOLII / PLA foci colocalization pipeline — configuration
+# Author: Nicholas Pinette (Vancouver Prostate Centre / Lallous Lab)
+#
+# Every tunable parameter used anywhere in the pipeline lives in this file. Nothing
+# downstream should hard-code a threshold, size, or path.
+#
+# This pipeline analyzes three assays (MED1_IF, RNAPOLII_IF, PLA), each with its
+# own red-channel partner (GFP is always the green channel; the red channel is
+# MED1, RNAPOLII, or PLA depending on assay — see `assays` below). Every step
+# script takes `--assay <name>` and reads/writes under paths.data_root/<name>/ and
+# paths.results_root/<name>/ — see README.md ("Multi-assay data layout").
+# =====================================================================================
+
+seed: 0
+# Global random seed (numpy). Logged verbatim to run_log.txt on every run so results
+# are reproducible.
+
+run:
+  full: false
+  # false (default): MOC-only mode. `python3 run.py` computes and outputs only the
+  # per-nucleus MOC (Manders' Overlap Coefficient) metric and its Monte Carlo
+  # random-vs-observed null test, then stops — object-based overlap, M1, M2,
+  # Pearson's r, the red->green nearest-neighbour readout, Costes' randomization,
+  # the Van Steensel CCF, representative panels, and the HTML viewer are all
+  # skipped. true: restores the complete pipeline exactly as it always ran, MOC
+  # included. Override per invocation without editing this file:
+  # `python3 run.py --runFull` (or the bare `python3 run.py runFull`).
+  # MOC's own numbers are always identical either way — this flag only decides
+  # what runs, never how any metric is computed.
+
+paths:
+  data_root: "C:\\Users\\peter\\Desktop\\DATA"
+  # Root of the multi-assay input tree: data_root/<assay_name>/rep<N>/{TIFF RAW,
+  # GREEN FOCI QUANT, RED FOCI QUANT, REF GOOD NUC}/. See `assays` below for the
+  # list of assay folder names and `folder_names`/`overlay_suffixes` for how files
+  # inside each rep<N>/ folder are found and matched. pipeline/dataset.py is the
+  # one place this tree is walked; every step script calls it, never re-implements
+  # its own discovery. Relative by default (resolved against this file's own
+  # location via pathlib, works identically on Mac/Windows); on Windows this can
+  # also be a plain absolute path, e.g. "C:/Users/name/Documents/DATA" (forward
+  # slashes) or "C:\\Users\\name\\Documents\\DATA" (backslashes must be doubled
+  # in YAML) — see README.md's "Running on Windows" section.
+  results_root: "results"
+  # Single base folder for every run, one self-contained folder per run directly
+  # underneath it: results_root/YYMMDD_HHMMSS/ (local run-start time) — steps,
+  # logs, config, AND that run's viewer/ all live together inside it. No
+  # per-assay subfolder; which assay a run belongs to is recorded in its own
+  # step1_nuclei/sample_manifest.csv, not its path. Prior runs are never
+  # overwritten — the timestamp keeps each one unique.
+  foci_params: "foci_params.yaml"
+  # Step 1 nucleus-ROI extraction params and Step 2 foci-ingest params — see
+  # foci_params.yaml (edit this one) and foci_params.default.yaml (checked-in
+  # reference copy). Shared as a starting point across all three assays; expect to
+  # add a per-assay override block here once real RNAPOLII/PLA data exists and
+  # validate_cellsens_ingest.py shows the shared thresholds need retuning for a
+  # specific assay's own colour/brightness profile.
+
+folder_names:
+  # Fixed sub-folder names inside every DATA/<assay>/rep<N>/ — the same four for
+  # every assay, per the DATA/ scaffold convention. Not expected to vary; not
+  # overridable per-assay (unlike overlay_suffixes/filename_pattern below, which
+  # commonly do vary by how a given assay's files were named on export).
+  tiff: "TIFF RAW"
+  green: "GREEN FOCI QUANT"
+  red: "RED FOCI QUANT"
+  ref_nuc: "REF GOOD NUC"
+
+overlay_suffixes:
+  # How to recover a raw TIFF's own stem from each overlay's filename: strip this
+  # suffix, what's left must equal (some raw TIFF's stem). Default matches the
+  # recommended new-dataset naming convention (<ASSAY>_<REP>_<TREATMENT>_<NNNN>_
+  # GREEN/RED/NUC.png). Override per-assay under `assays.<name>.overlay_suffixes`
+  # if that assay's cellSens exports were kept under their own raw export names
+  # instead (e.g. "_GREEN FOCI PURPLE.png", "_REDFOCIQUANT.png") — see README.md.
+  green: "_GREEN.png"
+  red: "_RED.png"
+  ref_nuc: "_NUC.png"
+
+filename_pattern: '(?P<treatment>VEH|DHT)(?:_(?P<image_num>\d{4}))?'
+# Searched anywhere in a file's stem (re.search, not a whole-string match) to pull
+# out treatment/image_num — assay and replicate come from the DATA/<assay>/rep<N>/
+# folder a file was found in (pipeline/dataset.py), not from the filename. This
+# default matches the recommended <ASSAY>_<REP>_<TREATMENT>_<NNNN> stem; override
+# per-assay under `assays.<name>.filename_pattern` if that assay's raw TIFFs keep
+# a different naming convention (e.g. cellSens's own .vsi-derived export names —
+# the original MED1 dataset used
+# '^(?P<prefix>.+?)_MED1_\d_(?P<treatment>VEH|DHT)_(?:(?P<image_num>\d{4})_)?Deconv - Z-Slices Frame 2\.vsi$'
+# — add that as assays.MED1_IF.filename_pattern if MED1 gets re-exported under its
+# old raw names rather than the new convention). image_num is an OPTIONAL capture
+# group — a file with no 4-digit suffix still parses, with image_num stored as
+# null/NaN and "NA" in its place in sample_id.
+
+assays:
+  # One entry per DATA/ assay folder. `red_label` is the display name for that
+  # assay's red channel (used in log lines, plot/overlay titles, and the
+  # red_channel_label metadata column in Step 2/3 output) — internally, the
+  # code's own field/column names always use the generic term "partner"
+  # (config["imaging"]["channels"]["partner"], foci_params.yaml's `partner` block,
+  # colocalization_per_nucleus.csv's n_partner_foci/M1/M2/etc.) so the SAME schema
+  # and the downstream Excel workbook works unchanged across all three assays;
+  # see README.md ("Multi-assay data layout"). `folder_label` is the short label
+  # used in results/ run-folder names (pipeline/logging_utils.new_run_dir) —
+  # distinct from the internal assay key since the required folder labels
+  # (IF-MED1, IF-RNAPOLII, PLA) don't match the DATA/ folder names 1:1.
+  MED1_IF:
+    red_label: "MED1"
+    folder_label: "IF-MED1"
+    # The populated MED1 replicates use cellSens's own raw export names rather
+    # than the recommended convention, kept as-is via this override.
+    overlay_suffixes:
+      green: "_GREEN FOCI PURPLE.png"
+      red: "_REDFOCIQUANT.png"
+      ref_nuc: ".png"
+  RNAPOLII_IF:
+    red_label: "RNAPOLII"
+    folder_label: "IF-RNAPOLII"
+    # RNAPOLII's cellSens red exports uniquely end in REDFOCIQUANT2; MED1 and PLA
+    # end in REDFOCIQUANT without the 2. Keep this assay-specific so those other
+    # two assays continue matching their own exports.
+    overlay_suffixes:
+      green: "_GREEN FOCI PURPLE.png"
+      red: "_REDFOCIQUANT2.png"
+      ref_nuc: ".png"
+  PLA:
+    red_label: "PLA"
+    folder_label: "PLA"
+    # Same cellSens raw export naming as MED1_IF's own override (see check_inputs.py's
+    # inventory report — every PLA stem was missing_ref_nuc under the default
+    # overlay_suffixes until this was added).
+    overlay_suffixes:
+      green: "_GREEN FOCI PURPLE.png"
+      red: "_REDFOCIQUANT.png"
+      ref_nuc: ".png"
+  # Optional per-assay overrides (add as needed once real data exists for an
+  # assay): filename_pattern, overlay_suffixes: {green, red, ref_nuc}.
+
+imaging:
+  pixel_size_um: 0.078768133004085
+  # Fallback isotropic XY pixel size (µm/px), used only if a file's OME-XML has no
+  # PhysicalSizeX (see use_ome_pixel_size below). Confirmed to match the OME metadata
+  # of every sampled file in the original MED1 dataset.
+  use_ome_pixel_size: true
+  # If true (recommended), read PhysicalSizeX from each file's own OME-XML metadata and
+  # use that value; fall back to pixel_size_um above only if OME metadata is absent or
+  # unparsable. This is the single source of truth for converting px <-> µm everywhere
+  # downstream (nucleus/foci areas, etc.) — no other module re-derives it.
+  # Per-image field size (Y, X) is NOT declared here — it's read from each raw
+  # TIFF itself and can legitimately differ image to image (512x512, 1024x1024,
+  # 2048x2048, 4096x4096, ... have all been seen in practice). pipeline/io_utils.py's
+  # load_tiff() still fail-loudly rejects a non-square field, a wrong channel count,
+  # an implausible size (outside MIN_FIELD_PX/MAX_FIELD_PX), or a non-uint16 dtype.
+  channels:
+    dapi: 0   # nucleus stain (blue) — displayed only (context/viewer), not used to select nuclei
+    gfp: 1    # AR-GFP (green) — GFP foci ingest (Step 2) and colocalization (Step 3)
+    partner: 2  # the assay's red-channel partner (MED1 / RNAPOLII / PLA — see `assays`
+                # above for which) — foci ingest (Step 2) and colocalization (Step 3)
+  bit_depth_max: 65535
+  # uint16 ceiling. Not currently used by any active step — kept for any future
+  # intensity-based sanity check.
+
+foci_source:
+  # Which foci-finding algorithm each channel's foci come from — independently
+  # selectable per channel. "cellsens" (default, unchanged behaviour): parse
+  # cellSens's own exported overlay markers (pipeline/cellsens_ingest.py — the
+  # analyst's own detection, already reviewed). "detected": our own round-
+  # puncta detector run directly on the raw TIFF, restricted to the selected
+  # nucleus mask (pipeline/foci_detect.py — see foci_params.yaml's per-channel
+  # `detection` block for its knobs), built to catch real faint puncta
+  # cellSens's adaptive threshold sometimes misses. "both": run the full
+  # pipeline once per source for this channel so the two can be compared side
+  # by side — never averaged/merged into one measurement. See
+  # pipeline/foci_source.py for how multiple channels/sources combine into the
+  # set of (gfp_source, partner_source) variants an actual run produces; with
+  # both channels at the default "cellsens" there is exactly one variant and
+  # every output path is identical to before this feature existed.
+  gfp: "cellsens"
+  partner: "cellsens"
+
+colocalization:
+  overlap_fraction_threshold: 0.3
+  # Minimum (shared area / focus area) for an object-based overlap to count as
+  # "colocalized" for the object-overlap metric (Step 3A).
+  compute_object_based: true
+  compute_masked_pixel: true
+  # Whether to compute each of the two colocalization definitions (Step 3A and 3B).
+  # Both default to true so results can be compared; see README for exact formulas.
+
+randomization:
+  # Monte Carlo null test (pipeline/randomization.py, step3_randomization.py):
+  # red-channel-partner foci are always the fixed reference; only GFP foci are
+  # randomized within the nucleus mask, giving a per-nucleus chance distribution
+  # for object overlap, MOC, and the red->green nearest-neighbour readout.
+  mode: "object"
+  # "object" (default, recommended): each GFP focus is translated as a rigid
+  # whole (same pixel footprint/area) to a new fully-in-mask position — see
+  # randomization-foci-colocalization.pdf, "For AR condensates". "centroid":
+  # faster point-resampling alternative (no shape/intensity carried; only
+  # drives centroid_overlap and the NN readout, not object_overlap/MOC).
+  n_randomizations: 10000
+  # Draws per nucleus. Supported range 500-10000; higher = smoother null
+  # distribution and finer-grained empirical p-value floor (1/(N+1)), at
+  # proportional runtime cost. Set to the top of
+  # randomization-foci-colocalization.pdf's recommended "1,000 to 10,000"
+  # range (its own worked example uses 5,000) — was 2000.
+  distance_threshold: 3.0
+  # Centroid mode only, in PIXELS (matches the PDF's own worked example
+  # convention): a red focus counts as "colocalized" if its nearest randomized
+  # green point is within this many pixels.
+  nn_threshold: 0.25
+  # Nearest-neighbour within-distance cutoff, in MICRONS, for the red->green
+  # NN-within-threshold-fraction readout (both modes) — a few pixels at this
+  # dataset's 0.0788 um/px pixel size.
+  reject_object_overlap: true
+  # Object mode only. On by default: randomized GFP foci are additionally
+  # forbidden from overlapping EACH OTHER within the same draw — AR/MED1
+  # condensates don't stack on the same spot, so the null should reflect that.
+  # Each focus first tries max_overlap_retries random valid placements; if none
+  # is free, it falls back to an exhaustive search of every remaining valid
+  # placement before giving up. A focus is only ever placed on top of another
+  # (a "forced overlap") when the nucleus is genuinely too crowded for a legal
+  # spot to exist — never dropped from the draw. Forced overlaps are counted
+  # and reported per nucleus (randomization_per_nucleus.csv,
+  # n_forced_overlaps/n_draws_with_forced_overlap/frac_draws_with_forced_overlap/
+  # mean_forced_overlaps_per_draw/forced_overlap_flag), not silently absorbed —
+  # see pipeline/randomization.py::run_object_mode_draws. MOC will shift
+  # slightly vs. pre-this-flag runs, since overlapping green foci no longer
+  # overwrite each other's intensity in g_prime.
+  max_overlap_retries: 50
+  # How many random valid placements to try per focus before falling back to
+  # the exhaustive (but more expensive) free-spot search described above.
+  forced_overlap_flag_threshold: 0.05
+  # A nucleus is flagged (foci_flag stays "ok"/"low_n_gfp_foci", but a separate
+  # forced_overlap_flag column is set) when more than this fraction of its
+  # draws required at least one forced overlap — i.e. the non-overlap
+  # assumption could not be honored for a non-trivial share of that nucleus's
+  # null distribution. Purely informational; does not blank any columns.
+  costes_block_px: 3
+  # Costes' randomization (pipeline.randomization.run_costes_randomization):
+  # side length, in pixels, of the blocks the GFP intensity field is scrambled
+  # in — approximately the size of the optical PSF, so LOCAL intensity
+  # structure survives a scramble but large-scale spatial correspondence with
+  # the fixed red channel does not. ~3px at this dataset's 0.0788 um/px pixel
+  # size is in the range of a diffraction-limited spot; retune per assay if the
+  # optical setup's PSF differs meaningfully.
+  ccf_shift_range: 20
+  # Van Steensel cross-correlation function (pipeline.van_steensel): range of
+  # x-pixel shifts (+/-) to scan. A validation/QA sanity check, not a per-run
+  # statistic — generated once per assay for a representative nucleus, not
+  # every nucleus.
+  viz:
+    # Interactive filmstrip animation for the viewer's Randomization view
+    # (pipeline/randomization.py's FilmstripFrame capture; written out by
+    # step3_randomization.py). Object mode only — centroid mode has no
+    # per-focus shapes to animate. Purely a viewer/UX feature: never changes
+    # any stats/CSV column, since capture piggybacks on the same per-draw
+    # loop that already computes the null distribution (see
+    # run_object_mode_draws's frame_stride param).
+    enabled: true
+    stride: 100
+    # Capture every Nth draw as an animation frame (e.g. 100 -> 100 frames
+    # out of n_randomizations=10000). Lower = smoother scrubbing, larger
+    # filmstrip files; higher = fewer frames, snappier viewer. Frame 0 (the
+    # observed/true arrangement) is always included separately, regardless
+    # of stride.
+    nuclei: "all"
+    # "all" (default): every nucleus this invocation processes with a real
+    # randomization result (object mode, foci_flag ok/low_n_gfp_foci) gets
+    # its own filmstrip, so the viewer's Randomization view can show any
+    # selected cell's own animation, not just a preview handful — this is
+    # the normal, expected setting for a real analysis run. "representative":
+    # only the one-nucleus-per-(replicate,treatment) group subset (see
+    # step3_randomization.py::representative_nuclei()) gets a filmstrip — a
+    # much smaller/faster subset, useful for a quick preview build before
+    # committing to a full --all run. Nuclei with no/too-few foci never get
+    # a filmstrip either way (nothing to animate) — the viewer shows a
+    # clear "no randomization" state for those instead of a broken stage.
+  seed: 0
+  # Root seed for this module (independent of the pipeline's global `seed`
+  # above, though set to the same value by default) — logged verbatim. Not
+  # used directly: step3_randomization.py spawns one child
+  # numpy.random.SeedSequence per image (sorted sample_id order) from this
+  # root, and each image's worker spawns further per-nucleus (sorted
+  # nucleus_id order) and per-purpose (object/centroid randomization vs
+  # Costes) child seeds from there — so a run is bit-for-bit reproducible
+  # regardless of n_workers or execution order.
+  n_workers: null
+  # Worker processes for step3_randomization.py's per-image parallelism (each
+  # worker loads its own image's raw TIFF once and reuses it across that
+  # image's nuclei). null = auto (os.cpu_count() - 2, capped at 12); set an
+  # explicit integer (1 = serial) to override, or pass --n-workers on the CLI
+  # for a one-off override without editing this file. Every worker pins its
+  # own BLAS/OpenMP thread count to 1 (see the top of step3_randomization.py)
+  # so worker-level and BLAS-level parallelism don't oversubscribe the
+  # machine's cores against each other.
+  low_n_foci_threshold: 5
+  # A nucleus with 1..(this-1) GFP foci still gets a real randomization result
+  # (not nulled out) but is marked foci_flag="low_n_gfp_foci" in
+  # randomization_per_nucleus.csv — few foci means a coarser, noisier null
+  # distribution, so this is a visibility/reliability flag for the analyst to
+  # judge, not a behavior change. Does not affect 0-foci nuclei, which get
+  # their own foci_flag ("no_gfp_foci"/"no_partner_foci"/"no_foci_either_channel")
+  # and have their null-test columns forced to NaN regardless of this value.
+
+stats:
+  test: "welch_t"
+  # "welch_t" | "mannwhitney". Welch's t-test is the default (does not assume equal
+  # variance between VEH/DHT groups); switch to Mann-Whitney if a group fails normality.
+  # (VEH-vs-DHT only — still Welch's-only for now, not yet switch-wired to this field.
+  # The observed-vs-randomized comparison, added alongside the graph overlay below, is
+  # always a paired t-test — see pipeline/aggregate.py::paired_ttest_observed_vs_random
+  # — since it's not a VEH/DHT independent-groups comparison at all.)
+  alpha: 0.05
+  # Significance threshold every p-value/star rating below is judged against
+  # (pipeline/aggregate.py::p_to_stars) — ns/*/**/***/**** at alpha, alpha/5,
+  # alpha/50, alpha/500 respectively (the standard 0.05/0.01/0.001/0.0001 ladder
+  # when alpha is left at its default 0.05).
+  show_on_plots: true
+  # Step 4's summary/combined-replicate/observed-vs-random PNG+SVG exports are
+  # ALWAYS written in two variants regardless of this flag — "<metric>.png"
+  # (t-test brackets/stars) and "<metric>_clean.png" (bare data, no
+  # annotations) — so nothing is ever unavailable. This only picks which one
+  # the viewer's Stats toggle (persisted like its other toggles) STARTS on;
+  # the toggle itself can always switch either way afterward.
+
+plots:
+  color_dots_by_replicate: false
+  # build_combined_replicate_plots and build_observed_vs_random_combined_plots
+  # (step4_aggregate.py) plot every nucleus as its own dot. False (default)
+  # matches the GraphPad/thesis look: every dot is plain black regardless of
+  # which replicate it came from. Set true for this pipeline's older
+  # diagnostic look instead, colour-coding dots by replicate (REPLICATE_COLORS)
+  # so replicate agreement/disagreement is visible at a glance — off by
+  # default since it isn't part of the thesis figure style these two plot
+  # families were restyled to match.
+
+representative_subset:
+  # Used by validate_cellsens_ingest.py's default (no --sample-id/--all given): one
+  # image per replicate x treatment, preferring a normally-numbered file over an
+  # unnumbered outlier.
+  seed: 0

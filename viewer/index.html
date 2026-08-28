@@ -1,0 +1,1911 @@
+<!DOCTYPE html>
+<!-- MED1/AR foci colocalization pipeline — viewer
+     Author: Nicholas Pinette (Vancouver Prostate Centre / Lallous Lab)
+     Supports both a single-assay manifest (MANIFEST.__assay, from render.py)
+     and a combined multi-assay manifest (MANIFEST.__assays, from
+     render_combined.py) — see the DATA-normalization block at the top of
+     the script, which wraps a single-assay manifest into the same shape so
+     everything below never has to branch on which one it got. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foci Colocalization Viewer</title>
+<style>
+  :root{--bg:#0d0d0d;--panel:#161616;--line:#262626;--accent:#00e676;--txt:#e6e6e6;--dim:#888;--bad:#ff5b5b}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--txt)}
+  header{display:flex;align-items:center;gap:14px;padding:8px 14px;background:#000;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10;flex-wrap:wrap}
+  header .brand{font-weight:700;color:var(--accent)}
+  select,button{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:13px;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  .chiplabel{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+  .assaychips{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .achip{padding:4px 11px;border-radius:14px;font-size:12px;font-weight:700;border:1px solid var(--line);cursor:pointer;background:var(--panel);color:var(--dim);user-select:none;white-space:nowrap}
+  .achip:hover{border-color:var(--accent)}
+  .achip.on{background:#0a2e18;border-color:var(--accent);color:var(--accent)}
+  .achip.empty{opacity:.45;cursor:default;border-style:dashed}
+  .achip.empty:hover{border-color:var(--line)}
+  .achip .n{font-weight:400;opacity:.8;margin-left:5px}
+  .assayhdr{padding:7px 10px 4px;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);background:#0c140c;border-bottom:1px solid #1a2a1a}
+  /* Step 5's metric-family group headers (see STEP4_METRIC_GROUPS) — nested
+     one level under .assayhdr: same idea (a sticky-feeling section label),
+     dimmer/smaller so it never competes with the assay header above it. */
+  .metrichdr{padding:5px 10px 3px 16px;font-size:9.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);background:#0d0d0d;border-bottom:1px solid #1a1a1a}
+  .item-nested{padding-left:18px}
+  .assaytag{display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;font-weight:700;background:rgba(0,230,118,.15);color:var(--accent);margin-right:6px;vertical-align:middle}
+  button.graytog-on,button.statstog-on{background:#2a2a2a;border-color:var(--txt);color:var(--txt)}
+  body.graych .imgbox img,body.graych .stack{filter:grayscale(1)}
+  .shell{display:flex;height:calc(100vh - 49px)}
+  .side{width:300px;overflow-y:auto;border-right:1px solid var(--line);background:#101010;flex:none}
+  .item{padding:6px 10px;border-left:3px solid transparent;cursor:pointer;font-size:11px;border-bottom:1px solid #1a1a1a;display:flex;align-items:center;gap:6px}
+  .item:hover{background:#191919}
+  .item.sel{background:#0c1a0c;border-left-color:var(--accent)}
+  .item .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .main{flex:1;overflow-y:auto;padding:14px}
+  .imgtitle{font-size:13px;color:var(--dim);margin:0 0 10px}
+  .imgtitle b{color:var(--txt)}
+  .imgtitle .badge{padding:1px 8px;border-radius:9px;font-size:11px;font-weight:700;margin-left:6px}
+  .imgtitle .badge.pass{background:rgba(0,230,118,.15);color:var(--accent)}
+  .imgtitle .badge.fail{background:rgba(255,91,91,.15);color:var(--bad)}
+  .metrics{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:11.5px;color:var(--dim);margin:0 0 12px;max-width:1100px}
+  .metrics b{color:var(--txt);font-weight:600}
+  :root{--gap:10px}
+  .grid{display:grid;gap:var(--gap);justify-content:start;align-content:start}
+  .cell{display:flex;flex-direction:column;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .cell.comp{border-color:var(--accent)}
+  .cell.ov{border-color:#e0962f}
+  .cell.ref{border-color:#3b8be0}
+  .cell.ref .cap{background:#0a1420;color:#3b8be0}
+  .cell.foci{border-color:#c04fff}
+  /* flex:0 0 auto (not the base .cap's fixed 30px) plus flex-wrap — this cap
+     combines a long label with a G/R toggle bar (see fociSchematicCell), so
+     it needs to grow to 2 lines on narrower grid columns instead of the
+     label overflowing a fixed-height bar. */
+  .cell.foci .cap{background:#160a20;color:#c04fff;flex:0 0 auto;flex-wrap:wrap;padding:4px 8px;row-gap:2px}
+  .cap{flex:0 0 30px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--dim);background:#0c0c0c;border-bottom:1px solid #1b1b1b;text-transform:uppercase;letter-spacing:.03em}
+  .cell.comp .cap{background:#0a160d}
+  .cell.ov .cap{background:#170f05;color:#e0962f}
+  .imgbox{position:relative;width:100%;aspect-ratio:1/1;overflow:hidden;background:#000;cursor:grab}
+  .imgbox.drag{cursor:grabbing}
+  .imgbox img{width:100%;height:100%;display:block;object-fit:contain;transform-origin:0 0}
+  .stack{position:relative;width:100%;aspect-ratio:1/1;background:#000;overflow:hidden;cursor:grab;transform-origin:0 0}
+  .stack.drag{cursor:grabbing}
+  .stack img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;mix-blend-mode:screen}
+  .stack img.off{display:none}
+  .chtog{display:flex;gap:6px;align-items:center}
+  .chtog button{padding:2px 10px;font-weight:700;border-radius:4px;font-size:12px}
+  .chtog button[data-ch="dapi"]{color:#3d6bff} .chtog button[data-ch="gfp"]{color:#19e676} .chtog button[data-ch="red"]{color:#ff5b5b}
+  .chtog button.off{opacity:.3;text-decoration:line-through}
+  .roichtog{display:flex;gap:6px;align-items:center}
+  .roichtog button{padding:2px 10px;font-weight:700;border-radius:4px;font-size:12px}
+  .roichtog button[data-roich="gfp"]{color:#19e676} .roichtog button[data-roich="red"]{color:#ff5b5b}
+  .roichtog button.off{opacity:.3;text-decoration:line-through}
+  .hint{color:var(--dim);font-size:11px;margin-left:8px}
+  .empty{color:var(--dim);padding:40px;text-align:center}
+  .zhint{font-size:11px;color:var(--dim);margin-left:6px}
+  .viewbar{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+  .modetog{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .modetog button{background:var(--panel);color:var(--dim);border:none;padding:5px 16px;font-size:13px;font-weight:600;cursor:pointer}
+  .modetog button.on{background:var(--accent);color:#04210f}
+  #help{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:50}
+  #help.on{display:flex}
+  #help .box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 26px;max-width:380px}
+  #help table{width:100%;font-size:13px}
+  #help td{padding:4px 0}
+  #help kbd{background:#0c0c0c;border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-family:monospace}
+
+  /* ---- Randomization animated view — three top-aligned columns (real image /
+     randomizer stage / null-test histogram+stats), one idea per column, reuses
+     the viewer's own dark surface + accent green (see initRandomizationViz).
+     Stacks to a single column below rv-stack-bp — see .rv-animblock. ---- */
+  :root{--rv-yellow:#ffd666;--rv-red:#ff5b5b;--rv-good:#0ca30c;--rv-neutral:#898781}
+  .rv-wrap{max-width:1440px;margin:0 auto;display:flex;flex-direction:column;gap:36px;padding-bottom:40px}
+  .rv-section{display:flex;flex-direction:column;align-items:center;gap:14px}
+  /* Three top-aligned columns: left = real microscopy (narrow, fixed), middle =
+     randomizer stage (most space, centered), right = null-test histogram/stats
+     (fixed, comfortably fits the 480x150 histogram + hero). Below rv-stack-bp
+     collapses to one column in left->middle->right DOM order. */
+  .rv-animblock{display:grid;grid-template-columns:220px minmax(420px,1fr) 380px;gap:32px;align-items:start;width:100%}
+  .rv-col{display:flex;flex-direction:column;gap:28px;min-width:0}
+  @media (max-width:1300px){
+    .rv-animblock{grid-template-columns:1fr;max-width:640px;margin:0 auto}
+  }
+  .rv-stagebox{width:100%;max-width:520px;border:1px solid var(--line);border-radius:10px;background:#000;overflow:hidden}
+  .rv-svg{display:block;width:100%;height:auto}
+  .rv-nucleus{fill:rgba(255,214,102,.07);stroke:var(--rv-yellow);stroke-width:1.4;stroke-linejoin:round}
+  .rv-chimg{opacity:0;mix-blend-mode:screen;transition:opacity .2s}
+  .rv-chimg.on{opacity:.65}
+  .rvchtog{display:flex;gap:6px;align-items:center;justify-content:center}
+  .rvchtog button{padding:2px 10px;font-weight:700;border-radius:4px;font-size:12px}
+  .rvchtog button[data-rvch="gfp"]{color:#19e676} .rvchtog button[data-rvch="red"]{color:#ff5b5b}
+  .rvchtog button.off{opacity:.3;text-decoration:line-through}
+  .rv-outline-warn{width:100%;max-width:520px;font-size:11.5px;color:var(--bad);background:rgba(255,91,91,.1);border:1px solid rgba(255,91,91,.35);border-radius:6px;padding:6px 10px;text-align:center}
+  /* A legitimate no-randomization nucleus (no_gfp_foci / no_partner_foci /
+     missing_step2_masks / error — see rvNoDataMessage) reads as its own
+     clear, prominent page state, not a broken/blank one. */
+  .rv-nodata{width:100%;max-width:640px;margin:24px auto 0;font-size:15px;line-height:1.6;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--dim);border-radius:8px;padding:20px 24px;text-align:center}
+  /* low_n_gfp_foci: a real result, just a caveat — amber (not the red
+     rv-outline-warn family, which is reserved for actual check failures). */
+  .rv-caution{width:100%;max-width:900px;margin:0 auto;font-size:13px;color:var(--rv-yellow);background:rgba(255,214,102,.08);border:1px solid rgba(255,214,102,.35);border-radius:8px;padding:8px 14px;text-align:center}
+  /* .rv-red/.rv-green are now <g> wrappers around a <polygon> (the focus's
+     own exact traced shape — see rvBuildStageHtml). Motion is driven by a JS
+     rAF tween writing `transform` every frame (see rvTweenGreenFoci), not a
+     CSS transition — Safari does not animate CSS transitions on an SVG
+     element's `transform` PRESENTATION ATTRIBUTE (only the CSS `transform`
+     PROPERTY), so a transition here would teleport instead of glide there. */
+  .rv-red{fill:var(--rv-red);opacity:.85}
+  .rv-green{fill:var(--accent);opacity:.9}
+  .rv-green.rv-overlap{fill:#ffd23f;filter:drop-shadow(0 0 3px #ffd23f);transition:fill .35s ease}
+  .rv-readout{font-size:13px;color:var(--dim)}
+  .rv-readout b{color:var(--txt);font-variant-numeric:tabular-nums}
+  .rv-readout.rv-live b{color:var(--accent)}
+  /* Rendered into #rvControlsBar inside the middle column, directly under
+     the stage + live readout (see rvBuildStageHtml) — margin:auto centers
+     it within that column, matching .rv-stagebox above it. */
+  .rv-controls{display:flex;align-items:center;gap:12px;width:100%;max-width:520px;margin:0 auto;flex-wrap:wrap;justify-content:center}
+  .rv-controls button{white-space:nowrap}
+  .rv-scrub{flex:1;min-width:140px;accent-color:var(--accent)}
+  .rv-toggle{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .rv-toggle button{background:var(--panel);color:var(--dim);border:none;padding:6px 14px;font-size:12.5px;font-weight:600;cursor:pointer}
+  .rv-toggle button.on{background:var(--rv-yellow);color:#241a00}
+  /* Segmented metric-swap control (right column) — same pill-button language
+     as .rv-toggle, but wraps to 2 rows since there are up to six metrics. */
+  .rv-metricbar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;width:100%}
+  .rv-metricbar button{background:var(--panel);color:var(--dim);border:1px solid var(--line);border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .rv-metricbar button:hover{border-color:var(--accent)}
+  .rv-metricbar button.on{background:var(--accent);color:#04210f;border-color:var(--accent)}
+  .rv-histbox{width:100%}
+  .rv-hist-svg{display:block;width:100%;aspect-ratio:480/150}
+  .rv-hist-svg.off{display:none}
+  .rv-hist-img{display:block;width:100%;border-radius:8px;border:1px solid var(--line);background:#000}
+  .rv-hist-img.off{display:none}
+  .rv-bar{fill:#3987e5}
+  .rv-bar.rv-tail-sig{fill:var(--rv-good)}
+  .rv-bar.rv-tail-ns{fill:var(--rv-neutral)}
+  .rv-obsline{stroke-width:2.2}
+  .rv-marker{transition:transform .3s ease}
+  @media (prefers-reduced-motion: reduce){ .rv-marker{transition:none} }
+  .rv-hist-caption{font-size:11.5px;color:var(--dim);text-align:center;max-width:100%}
+  .rv-hero{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+  .rv-hero-num{font-size:44px;font-weight:800;line-height:1.1;letter-spacing:-.01em}
+  .rv-hero-num.rv-good{color:var(--rv-good)}
+  .rv-hero-num.rv-neutral{color:var(--rv-neutral)}
+  .rv-hero-sub{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .rv-hero-sentence{font-size:14px;color:var(--txt);max-width:100%;margin-top:4px}
+  .rv-how{width:100%;max-width:100%;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#101010}
+  .rv-how summary{cursor:pointer;color:var(--dim);font-size:12.5px;font-weight:600;user-select:none}
+  .rv-how summary:hover{color:var(--txt)}
+  .rv-how p{font-size:12.5px;color:var(--dim);line-height:1.6;margin:10px 0 2px}
+  .rv-how b{color:var(--txt)}
+  .rv-section-label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);text-align:center}
+  /* Real microscopy crop column — fixed-size reference tiles stacked
+     vertically (not wired into the main grid's zoom/pan system), reusing
+     .cell/.cap/.imgbox for the same look Steps 1-3's channel tiles already have. */
+  .rv-real-section{width:100%}
+  .rv-real-grid{display:flex;flex-direction:column;gap:10px;width:100%;max-width:200px;margin:0 auto}
+  .rv-real-grid .imgbox{aspect-ratio:1/1}
+  .rv-ccf-section{width:100%;max-width:100%;display:flex;flex-direction:column;align-items:center;gap:10px}
+  .rv-ccf-img{width:100%;border-radius:8px;border:1px solid var(--line);display:block;background:#000}
+  .rv-costes{font-size:12.5px;color:var(--dim);text-align:center;max-width:100%;line-height:1.6}
+  .rv-costes b{color:var(--txt)}
+
+  /* ---- Randomization Summary — group-level dot plots + %-above-chance,
+     one assay per sidebar item, same calm single-idea sections as the
+     per-nucleus rv- page (see initRandomizationSummary) ---- */
+  .rs-wrap{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:30px;padding-bottom:40px}
+  .rs-controls{display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .rs-controls select{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:13px}
+  .rs-section{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%}
+  .rs-section-label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);text-align:center}
+  .rs-dot-svg{display:block;width:100%;max-width:780px;height:auto}
+  .rs-group-label{font-size:10px;fill:var(--dim)}
+  .rs-legend{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;font-size:11px;color:var(--dim)}
+  .rs-legend-item{display:flex;align-items:center;gap:5px}
+  .rs-legend-dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+  .rs-table{width:100%;max-width:640px;border-collapse:collapse;font-size:12.5px}
+  .rs-table th,.rs-table td{padding:6px 10px;text-align:center;border-bottom:1px solid var(--line)}
+  .rs-table th{color:var(--dim);font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.03em}
+  .rs-bar-svg{display:block;width:100%;max-width:480px;height:auto}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Foci Colocalization Viewer</span>
+  <span class="chiplabel">Assays:</span>
+  <div id="assayChips" class="assaychips"></div>
+  <select id="coll"></select>
+  <select id="fRep"><option value="">Replicate: all</option></select>
+  <select id="fTreat"><option value="">Treatment: all</option><option value="VEH">VEH</option><option value="DHT">DHT</option></select>
+  <select id="fVerdict" style="display:none"><option value="">Verdict: all</option><option value="pass">Auto-pass</option><option value="fail">Auto-fail</option></select>
+  <div id="step4mode" class="modetog" style="display:none">
+    <button data-s4="combined" class="on">Combined replicates</button>
+    <button data-s4="separate">Separate replicates</button>
+  </div>
+  <div id="fociSourceMode" class="modetog" style="display:none"></div>
+  <button id="resetzoom">⤢ Reset zoom</button><span class="zhint" id="zlvl">1.0×</span>
+  <button id="graytog">◐ Grayscale channels</button>
+  <button id="statstog">Stats</button>
+  <button id="helpbtn" style="margin-left:auto">?</button>
+</header>
+<div class="shell">
+  <nav class="side" id="side"></nav>
+  <div class="main" id="main"><div class="empty">Loading…</div></div>
+</div>
+<div id="help">
+  <div class="box">
+    <h3 style="margin-top:0">Keyboard shortcuts</h3>
+    <table>
+      <tr><td><kbd>W</kbd>/<kbd>S</kbd> or &uarr;/&darr;</td><td>Prev / next item</td></tr>
+      <tr><td><kbd>0</kbd></td><td>Reset zoom</td></tr>
+      <tr><td><kbd>?</kbd></td><td>Toggle this help</td></tr>
+    </table>
+    <p style="color:var(--dim);font-size:12px;margin-bottom:0">Click anywhere to close.</p>
+  </div>
+</div>
+<script src="manifest.js"></script>
+<script>
+const LS_CH = 'med1ar_ch_v1';
+const LS_RV_CH = 'med1ar_rv_ch_v1';
+const LS_RV_METRIC = 'med1ar_rv_metric_v1';
+const LS_ROI_CH = 'med1ar_roi_ch_v1';
+const LS_INCLUDED = 'med1ar_included_v1';
+const LS_COLL = 'med1ar_coll_v2';
+const LS_REP_PREFIX = 'med1ar_rep_v2_';
+
+// ---- Normalize a single-assay manifest (render.py, MANIFEST.__assay) into the
+// same shape a combined manifest (render_combined.py, MANIFEST.__assays) already
+// has, so every function below only ever has to deal with ONE shape:
+//   DATA.__assays = ['assay1', ...]                  (populated assays)
+//   DATA.__emptyAssays = ['assay2', ...]              (known but no data yet)
+//   DATA.__redLabel = {assay: 'MED1'|'RNAPOLII'|'PLA', ...}       (every known assay)
+//   DATA.__folderLabel = {assay: 'IF-MED1'|'IF-RNAPOLII'|'PLA'}   (every known assay)
+//   DATA.__counts = {assay: {images, nuclei}, ...}   (populated assays only)
+//   DATA[assay] = {__run, __replicates, step1_nuclei:{...}, ...}  (populated assays only)
+let DATA = MANIFEST;
+if(!DATA.__assays){
+  const assayName = DATA.__assay || 'assay';
+  const wrapped = {__assays:[assayName], __emptyAssays:[], __redLabel:{}, __folderLabel:{}, __counts:{}};
+  wrapped.__redLabel[assayName] = DATA.__redLabel || 'RED';
+  wrapped.__folderLabel[assayName] = DATA.__folderLabel || assayName;
+  wrapped[assayName] = DATA;
+  DATA = wrapped;
+}
+if(!DATA.__emptyAssays) DATA.__emptyAssays = [];
+if(!DATA.__folderLabel) DATA.__folderLabel = {};
+
+function assayDisplayName(a){ return (DATA.__folderLabel && DATA.__folderLabel[a]) || a.replace(/_/g,' '); }
+// Red-channel display label for a SPECIFIC assay (an item's own assay, not a
+// single global "current" one — with several assays shown together, each
+// item's captions must use ITS OWN assay's red label, e.g. MED1 vs PLA).
+function redLabel(assay){ return (DATA.__redLabel && DATA.__redLabel[assay]) || 'RED'; }
+
+// ---- Which populated assays are currently toggled ON (include-toggles, not a
+// single-select) — persisted across reloads; defaults to "every populated
+// assay" the first time, or if the saved selection no longer matches anything
+// currently populated (e.g. this is a differently-shaped run).
+let includedAssays = (function(){
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(LS_INCLUDED) || 'null'); }catch(e){}
+  if(Array.isArray(saved)){
+    const filtered = saved.filter(a=>DATA.__assays.includes(a));
+    if(filtered.length) return new Set(filtered);
+  }
+  return new Set(DATA.__assays);
+})();
+function saveIncluded(){ localStorage.setItem(LS_INCLUDED, JSON.stringify([...includedAssays])); }
+// Stable order (DATA.__assays' own order) of whichever assays are toggled on —
+// used everywhere items from multiple assays need to be listed/grouped consistently.
+function includedAssayList(){ return DATA.__assays.filter(a=>includedAssays.has(a)); }
+
+function stepIdsFor(assay){
+  const a = DATA[assay] || {};
+  return Object.keys(a).filter(k=>!k.startsWith('__'));
+}
+// The step selector's available OPTIONS: the union of step ids across every
+// currently-included assay (in a fixed canonical order). This union is what
+// lets "keep the step the same across assays" work — toggling assays only
+// ever ADDS or REMOVES options around whichever step id is already selected,
+// it never forces a switch by itself.
+const STEP_ORDER = ['step1_nuclei','step2_foci','step3_coloc','randomization_viz','randomization_summary','step4_summary','panels'];
+// A step id is either a base id ("step2_foci") or one of a foci-source
+// combination's own ids ("step2_foci__detected") — see render.py's
+// build_assay_manifest, which only emits "__<label>" keys when config.yaml's
+// foci_source picked more than one combination for this run (the common
+// case has exactly one, unlabeled, base id per step — nothing below changes
+// that case's step list or order).
+function stepBase(id){ const i=id.indexOf('__'); return i===-1 ? id : id.slice(0,i); }
+function stepVariantKey(id){ const i=id.indexOf('__'); return i===-1 ? null : id.slice(i+2); }
+function stepIdsForIncluded(){
+  const set = new Set();
+  for(const a of includedAssayList()) stepIdsFor(a).forEach(k=>set.add(k));
+  const ids = [];
+  for(const base of STEP_ORDER){
+    if(set.has(base)) ids.push(base);
+    for(const k of set) if(k!==base && stepBase(k)===base && !ids.includes(k)) ids.push(k);
+  }
+  for(const k of set) if(!ids.includes(k)) ids.push(k);
+  return ids;
+}
+// The foci-source combinations available for the CURRENT step (base id), from
+// the first included assay that has more than one — same combinations for
+// every assay in one run (one shared config.yaml), so any assay with >1 is
+// representative. Returns [] when only the default single combination exists
+// (nothing to toggle) or the current step isn't a foci/coloc step.
+function fociSourceVariantsForCurrentStep(){
+  const base = stepBase(curColl);
+  if(base!=='step2_foci' && base!=='step3_coloc') return [];
+  for(const a of includedAssayList()){
+    const vs = (DATA[a]||{}).__fociSourceVariants;
+    if(vs && vs.length>1) return vs;
+  }
+  return [];
+}
+// Switches curColl (preserving the LS_COLL persistence + rep/treat filters
+// exactly as before) while keeping the SAME nucleus selected if it exists in
+// the new step's item list — the point of the foci-source toggle is comparing
+// cellSens vs detected foci for one nucleus, not re-finding it from scratch.
+function changeStep(newColl){
+  if(newColl===curColl) return;
+  const imgs = visibleImages();
+  const cur = imgs[curIdx];
+  curColl = newColl;
+  localStorage.setItem(LS_COLL, curColl);
+  document.getElementById('coll').value = curColl; // keep the dropdown in sync when changeStep is called from elsewhere (e.g. the foci-source toggle buttons)
+  curIdx = 0; // safe default in case the new step has fewer items than the old curIdx
+  onCollChange();
+  if(cur){
+    const newImgs = visibleImages();
+    const i = newImgs.findIndex(it=>it.assay===cur.assay && it.stem===cur.stem);
+    if(i!==-1 && i!==curIdx){ curIdx=i; renderSide(); renderMain(); }
+  }
+}
+
+let curColl = (function(){
+  const ids = stepIdsForIncluded();
+  const saved = localStorage.getItem(LS_COLL);
+  return (saved && ids.includes(saved)) ? saved : ids[0];
+})();
+let curIdx = 0;
+
+function enc(p){ return p.split('/').map(encodeURIComponent).join('/'); }
+
+// The step data for one SPECIFIC assay's current step.
+function stepDataFor(assay){
+  const a = DATA[assay];
+  return a ? a[curColl] : undefined;
+}
+// Items are {assay, stem} pairs — this resolves the right assay's step data for one item.
+function stepDataForItem(item){ return item ? stepDataFor(item.assay) : undefined; }
+function metaFor(item){
+  const m=stepDataForItem(item);
+  return (item && m && m.meta && m.meta[item.stem]) || {};
+}
+
+
+// Every item — {assay, stem} — across all currently-included assays for
+// curColl, in assay order (so the sidebar list groups contiguously per assay).
+function combinedItems(){
+  const out=[];
+  for(const a of includedAssayList()){
+    const m=stepDataFor(a);
+    if(!m) continue;
+    for(const stem of m.images) out.push({assay:a, stem});
+  }
+  return out;
+}
+// Step 5's flat images[] list (26 stems x 2 for combined/separate) grouped
+// by metric FAMILY — one group per underlying quantity (its own raw/observed
+// plot from step4_aggregate.py's KEY_METRICS, plus that same quantity's
+// obs_vs_random/enrichment/z trio from RANDOMIZATION_BASE_METRICS, if any) —
+// so every graph type for one metric sits together instead of scattered
+// alphabetically. Exhaustive over the CURRENT stem set, not inferred by
+// regex — keep this in sync with step4_aggregate.py's KEY_METRICS /
+// RANDOMIZATION_BASE_METRICS if either ever changes; a stem this list
+// doesn't recognize still shows (falls into a trailing "Other" group), it
+// just isn't grouped with anything — nothing is ever silently dropped.
+const STEP4_METRIC_GROUPS = [
+  {title:'MOC', bases:['moc','moc_obs_vs_random','moc_enrichment','moc_z']},
+  {title:'Object overlap', bases:[
+    'fraction_gfp_overlapping','fraction_partner_overlapping',
+    'area_overlap_fraction_of_gfp','area_overlap_fraction_of_partner',
+    'obj_overlap_obs_vs_random','obj_overlap_enrichment','obj_overlap_z',
+  ]},
+  {title:'M1', bases:['M1','m1_object_obs_vs_random','m1_object_enrichment','m1_object_z']},
+  {title:'M2', bases:['M2','m2_object_obs_vs_random','m2_object_enrichment','m2_object_z']},
+  {title:'Nearest neighbour', bases:[
+    'nn_mean_um_obs_vs_random','nn_mean_um_enrichment','nn_mean_um_z',
+    'nn_within_frac_obs_vs_random','nn_within_frac_enrichment','nn_within_frac_z',
+  ]},
+  {title:'Pearson’s r', bases:['pearson_r']},
+];
+// Sort key for one step4_summary stem: group index (its position in
+// STEP4_METRIC_GROUPS above) x1000 + its position within that group's own
+// `bases` list (so "observed -> obs_vs_random -> enrichment -> z" is
+// whatever order `bases` states, not alphabetical) — an unrecognized stem
+// sorts past every known group, into a trailing "Other" bucket.
+function step4GroupIndexFor(stem){
+  const base = stem.startsWith('combined__') ? stem.slice('combined__'.length) : stem;
+  for(let gi=0; gi<STEP4_METRIC_GROUPS.length; gi++){
+    const bi = STEP4_METRIC_GROUPS[gi].bases.indexOf(base);
+    if(bi!==-1) return gi*1000+bi;
+  }
+  return STEP4_METRIC_GROUPS.length*1000;
+}
+function step4GroupTitleFor(stem){
+  const base = stem.startsWith('combined__') ? stem.slice('combined__'.length) : stem;
+  const group = STEP4_METRIC_GROUPS.find(g=>g.bases.includes(base));
+  return group ? group.title : 'Other';
+}
+
+// Step 4 (per-assay quantification) has TWO parallel sets of graphs for the
+// same metrics — combined-replicate (stems prefixed "combined__") and
+// per-replicate (unprefixed) — render.py lists both in one flat images[]
+// array (see render_step4). Showing all of them at once made the sidebar a
+// confusing double-length list with no way to tell which of two "M1" entries
+// was which; this toggle instead shows exactly one set at a time, same
+// pattern as the existing Crop/Full and display-mode toggles.
+const LS_STEP4_MODE = 'med1ar_step4mode_v1';
+let step4Mode = localStorage.getItem(LS_STEP4_MODE) || 'combined';
+function saveStep4Mode(){ localStorage.setItem(LS_STEP4_MODE, step4Mode); }
+function updateStep4ModeBar(){
+  document.querySelectorAll('#step4mode button').forEach(b=>{
+    b.classList.toggle('on', b.dataset.s4===step4Mode);
+  });
+}
+
+function visibleImages(){
+  const items=combinedItems();
+  const rep=document.getElementById('fRep').value;
+  const tr=document.getElementById('fTreat').value;
+  const vd=document.getElementById('fVerdict').value;
+  const out=items.filter(item=>{
+    const md=metaFor(item);
+    if(rep && String(md.replicate)!==rep) return false;
+    if(tr && md.treatment!==tr) return false;
+    if(vd && md.verdict!==vd) return false;
+    if(curColl==='step4_summary'){
+      const isCombined=item.stem.startsWith('combined__');
+      if(step4Mode==='combined' && !isCombined) return false;
+      if(step4Mode==='separate' && isCombined) return false;
+    }
+    return true;
+  });
+  if(curColl!=='step4_summary') return out;
+  // Step 5 only: stable-sort into metric-family order (STEP4_METRIC_GROUPS)
+  // WITHOUT disturbing assay contiguity — combinedItems() already walks
+  // assays in order, so sorting by (that order, then group) alone keeps
+  // every assay's own graphs together, just regrouped by metric within it.
+  // This is the single source of truth for Step 5's order: renderSide()'s
+  // sidebar, renderMain()'s panel, and prev/next nav all read curIdx against
+  // THIS array, so grouping here (not just visually in renderSide) is what
+  // keeps them all in agreement.
+  const assayOrder=includedAssayList();
+  return out
+    .map((item,i)=>({item, i, ai:assayOrder.indexOf(item.assay), gi:step4GroupIndexFor(item.stem)}))
+    .sort((a,b)=> (a.ai-b.ai) || (a.gi-b.gi) || (a.i-b.i))
+    .map(x=>x.item);
+}
+
+// Include-toggle chips: one per KNOWN assay (populated or empty), always
+// visible. Populated ones are clickable on/off; empty ones are greyed with a
+// "no data" label and can't be toggled — they light up automatically the
+// first time render_combined.py finds a completed run for them.
+function buildAssayChips(){
+  const wrap=document.getElementById('assayChips');
+  wrap.innerHTML='';
+  const allKnown=[...DATA.__assays, ...DATA.__emptyAssays];
+  for(const a of allKnown){
+    const empty=!DATA.__assays.includes(a);
+    const chip=document.createElement('div');
+    chip.className='achip'+(empty?' empty':(includedAssays.has(a)?' on':''));
+    const label=assayDisplayName(a);
+    const counts=DATA.__counts && DATA.__counts[a];
+    const n=counts ? counts.nuclei : null;
+    chip.innerHTML=label+(empty?'<span class="n">no data</span>':(n!=null?`<span class="n">${n}</span>`:''));
+    if(empty){
+      chip.title=`${label}: no data yet — appears automatically once populated and re-run`;
+    } else {
+      chip.title=(includedAssays.has(a)?'Click to hide ':'Click to show ')+label;
+      chip.onclick=()=>toggleAssay(a);
+    }
+    wrap.appendChild(chip);
+  }
+}
+function toggleAssay(a){
+  if(includedAssays.has(a)){
+    if(includedAssays.size<=1) return; // always keep at least one assay included
+    includedAssays.delete(a);
+  } else {
+    includedAssays.add(a);
+  }
+  saveIncluded();
+  buildAssayChips();
+  buildRepSelect();
+  buildCollSelect(); // step (curColl) persists across this — see buildCollSelect()
+  curIdx=0;
+  onCollChange();
+}
+
+function buildRepSelect(){
+  const sel=document.getElementById('fRep');
+  const repSet=new Set();
+  for(const a of includedAssayList()) ((DATA[a]&&DATA[a].__replicates)||[]).forEach(r=>repSet.add(r));
+  const reps=[...repSet].sort((x,y)=>x-y);
+  const cacheKey=includedAssayList().slice().sort().join('+')||'none';
+  const savedVal = localStorage.getItem(LS_REP_PREFIX+cacheKey) || '';
+  sel.innerHTML='<option value="">Replicate: all</option>'+reps.map(r=>`<option value="${r}">Rep ${r}</option>`).join('');
+  sel.value = reps.map(String).includes(savedVal) ? savedVal : '';
+}
+
+const STEP_LABELS = {
+  step1_nuclei: 'Step 1 — Selected nuclei',
+  step2_foci: 'Step 2 — cellSens foci ingest',
+  step3_coloc: 'Step 3 — Colocalization',
+  randomization_viz: 'Step 4 — Randomization',
+  randomization_summary: 'Step 4 — Randomization Summary',
+  step4_summary: 'Step 5 — Summary plots',
+  panels: 'Step 6 — Representative panels',
+};
+function stepTitle(id){
+  const included=includedAssayList();
+  // Single assay included: keep that assay's own render.py-generated title
+  // (already reads e.g. "Step 1 — Selected nuclei (MED1_IF)") unchanged.
+  if(included.length===1){
+    const d=(DATA[included[0]]||{})[id];
+    return (d && d.title) || STEP_LABELS[id] || id;
+  }
+  // Multiple assays included: a generic label naming every included assay
+  // that actually has this step, rather than one assay's own baked-in title.
+  const label=STEP_LABELS[id] || id;
+  const withStep=included.filter(a=>(DATA[a]||{})[id]).map(assayDisplayName);
+  return withStep.length ? `${label} (${withStep.join(' + ')})` : label;
+}
+function stepCount(id){
+  let total=0;
+  for(const a of includedAssayList()){
+    const d=(DATA[a]||{})[id];
+    if(d) total += (d.images||[]).length;
+  }
+  return total;
+}
+function buildCollSelect(){
+  const sel=document.getElementById('coll');
+  const ids=stepIdsForIncluded();
+  if(!ids.includes(curColl)) curColl=ids[0]; // only resets if truly unavailable — keeps the step persistent otherwise
+  sel.innerHTML='';
+  for(const k of ids){
+    const o=document.createElement('option'); o.value=k;
+    o.textContent=`${stepTitle(k)}  (${stepCount(k)})`; sel.appendChild(o);
+  }
+  sel.value=curColl;
+  sel.onchange=()=>changeStep(sel.value);
+}
+
+// Foci-source toggle bar (Step 2 / Step 3 only, and only when config.yaml's
+// foci_source picked more than one combination for this run — see
+// fociSourceVariantsForCurrentStep). One button per combination (e.g.
+// "cellSens" / "detected"); clicking switches curColl to that combination's
+// own step id while changeStep() keeps the same nucleus selected, so this is
+// a live A/B toggle for "does our detector recover the puncta cellSens
+// missed on THIS nucleus" rather than a separate unrelated page.
+function buildFociSourceModeBar(){
+  const wrap=document.getElementById('fociSourceMode');
+  const variants=fociSourceVariantsForCurrentStep();
+  if(!variants.length){ wrap.style.display='none'; wrap.innerHTML=''; return; }
+  const base=stepBase(curColl);
+  const curKey=stepVariantKey(curColl);
+  wrap.innerHTML='<span class="chiplabel" style="margin-right:4px">Foci source:</span>'+
+    variants.map(v=>{
+      const id=v.key ? `${base}__${v.key}` : base;
+      const on=(v.key||null)===curKey ? ' on' : '';
+      return `<button data-step="${id}" class="fsrc${on}">${v.label}</button>`;
+    }).join('');
+  wrap.style.display='';
+  wrap.querySelectorAll('button.fsrc').forEach(btn=>{
+    btn.onclick=()=>changeStep(btn.dataset.step);
+  });
+}
+
+function onCollChange(){
+  // No step sets a verdict (there is no auto-QC gate in this pipeline) — the
+  // filter stays hidden always.
+  document.getElementById('fVerdict').style.display = 'none';
+  document.getElementById('fRep').style.display = '';
+  document.getElementById('fTreat').style.display = '';
+  buildRepSelect();
+  document.getElementById('fTreat').value='';
+  document.getElementById('fVerdict').value='';
+  // Combined/Separate-replicates toggle: Step 4's own two graph sets, and
+  // reused as-is (same control, same persisted state) by the Randomization
+  // Summary page to pool replicates' dots into one VEH/DHT pair vs. show
+  // every (replicate, treatment) group on its own — every other step has
+  // just one view, no toggle needed.
+  document.getElementById('step4mode').style.display = (curColl==='step4_summary'||curColl==='randomization_summary') ? '' : 'none';
+  updateStep4ModeBar();
+  buildFociSourceModeBar();
+  renderSide();renderMain();
+}
+
+function renderSide(){
+  const side=document.getElementById('side'); side.innerHTML='';
+  const imgs=visibleImages();
+  const multi = includedAssayList().length>1;
+  const grouped = curColl==='step4_summary';
+  let lastAssay, lastGroupTitle;
+  imgs.forEach((item,i)=>{
+    if(multi && item.assay!==lastAssay){
+      const hdr=document.createElement('div');
+      hdr.className='assayhdr';
+      hdr.textContent=assayDisplayName(item.assay);
+      side.appendChild(hdr);
+      lastAssay=item.assay;
+      lastGroupTitle=undefined; // new assay -> always re-show its first metric group's header too
+    }
+    if(grouped){
+      const groupTitle=step4GroupTitleFor(item.stem);
+      if(groupTitle!==lastGroupTitle){
+        const ghdr=document.createElement('div');
+        ghdr.className='metrichdr';
+        ghdr.textContent=groupTitle;
+        side.appendChild(ghdr);
+        lastGroupTitle=groupTitle;
+      }
+    }
+    const d2=document.createElement('div');
+    d2.className='item'+(i===curIdx?' sel':'')+(grouped?' item-nested':'');
+    d2.innerHTML=`<span class="nm">${item.stem}</span>`;
+    d2.onclick=()=>{curIdx=i;renderSide();renderMain();};
+    side.appendChild(d2);
+  });
+  const selEl=side.querySelector('.item.sel'); if(selEl) selEl.scrollIntoView({block:'nearest'});
+}
+
+let chState=JSON.parse(localStorage.getItem(LS_CH)||'{"dapi":true,"gfp":true,"red":true}');
+function saveCh(){localStorage.setItem(LS_CH,JSON.stringify(chState));}
+
+// Randomization view's own G/R toggle — deliberately a SEPARATE state/default
+// from chState above: default OFF (clean schematic first), vs chState's
+// default ON, so reusing chState here would leak the composite panel's
+// current on/off choice into a view that's supposed to start clean.
+let rvChState=JSON.parse(localStorage.getItem(LS_RV_CH)||'{"gfp":false,"red":false}');
+function saveRvCh(){localStorage.setItem(LS_RV_CH,JSON.stringify(rvChState));}
+function applyRvChannelVis(){
+  document.querySelectorAll('.rv-chimg').forEach(img=>{
+    const ch=img.dataset.rvch;
+    img.classList.toggle('on',!!rvChState[ch]);
+  });
+  document.querySelectorAll('.rvchtog button').forEach(b=>b.classList.toggle('off',!rvChState[b.dataset.rvch]));
+}
+
+// ROI + foci panel's own G/R toggle — same "separate, default-off" reasoning
+// as rvChState above ("Default: foci schematic as now"). Uses a data-roich
+// attribute (not a ch-* className) specifically so the OLDER regex-based
+// applyChannelVis() above — which scans every .stack img for a ch-(\w+)
+// className — can never accidentally match and drive these images off the
+// composite panel's chState instead of this one.
+let roiChState=JSON.parse(localStorage.getItem(LS_ROI_CH)||'{"gfp":false,"red":false}');
+function saveRoiCh(){localStorage.setItem(LS_ROI_CH,JSON.stringify(roiChState));}
+function applyRoiChannelVis(){
+  document.querySelectorAll('img[data-roich]').forEach(img=>{
+    img.classList.toggle('off',!roiChState[img.dataset.roich]);
+  });
+  document.querySelectorAll('.roichtog button').forEach(b=>b.classList.toggle('off',!roiChState[b.dataset.roich]));
+}
+
+// Global "grayscale everything" preference — desaturates every image panel in
+// the grid (raw channel tiles, merge, the live composite, overlay, reference
+// tiles, foci schematic, plots) via a body-level class matched broadly against
+// .imgbox img and .stack (the composite/foci-schematic's blended pixels, not
+// their individual pre-blend layers) — see body.graych in <style> above. Nothing in
+// the grid is exempt.
+const LS_GRAY = 'med1ar_gray_v1';
+let grayState = localStorage.getItem(LS_GRAY) === '1';
+function applyGrayState(){
+  document.body.classList.toggle('graych', grayState);
+  const b = document.getElementById('graytog');
+  b.classList.toggle('graytog-on', grayState);
+  b.textContent = grayState ? '◑ Grayscale channels: ON' : '◐ Grayscale channels';
+}
+
+// Step 4 plots (per-assay + combined-replicate) are always written in TWO
+// variants — "<stem>.png" (with VEH-vs-DHT / obs-vs-random t-test brackets)
+// and "<stem>_clean.png" (identical plot, brackets + caption stripped) — see
+// step4_aggregate.py's _save_stats_variants. This toggle just swaps which
+// variant's src the Step 4 gallery points at; it never affects any other
+// step's panels (they have no _clean sibling). Default (no localStorage
+// choice saved yet) comes from config.yaml's stats.show_on_plots via
+// render_combined.py's manifest["__statsDefaultOn"] — once toggled here,
+// the localStorage choice always wins on every later manifest rebuild.
+const LS_STATS = 'med1ar_stats_v1';
+let statsState = localStorage.getItem(LS_STATS)===null
+  ? DATA.__statsDefaultOn!==false
+  : localStorage.getItem(LS_STATS)==='1';
+function applyStatsState(){
+  const b = document.getElementById('statstog');
+  b.classList.toggle('statstog-on', statsState);
+  b.textContent = statsState ? 'Stats: ON' : 'Stats: OFF';
+}
+
+// crop (per-nucleus panels) vs full (whole-field DAPI/GFP/partner/merge, this item's own
+// nucleus highlighted yellow against every other nucleus's muted outline) — only
+// meaningful for steps with hasFullImage.
+let viewScope='crop';
+function hasFullImage(item){ const m=stepDataForItem(item); return !!(m&&m.hasFullImage); }
+function viewbar(item){
+  if(!hasFullImage(item)) return '';
+  return `<div class="viewbar"><div class="modetog">`+
+    `<button data-scope="crop" class="${viewScope==='crop'?'on':''}">Crop</button>`+
+    `<button data-scope="full" class="${viewScope==='full'?'on':''}">Full image</button>`+
+    `</div><span class="hint">Full image = whole field, this nucleus highlighted yellow</span></div>`;
+}
+
+function panelCell(item,fileName,cap,extraCls){
+  // Some panels (e.g. step4's single plot, step1/2/3's overlay) reference an
+  // already-existing step-folder PNG in place via a relative path stashed in this
+  // item's meta, rather than a copy under gallery/ — see render.py's _rel_src.
+  const stem=item.stem;
+  const m=stepDataForItem(item)||{};
+  const meta=m.meta||{};
+  const override=(meta[stem]||{}).srcOverride||{};
+  // Gallery paths are assay-agnostic: every assay writes into the SAME shared
+  // gallery/<step>/ pool (render_combined.py deliberately keeps it flat), and
+  // every stem is already assay-prefixed (MED1_IF_2_DHT_0017__n1 vs
+  // PLA_1_VEH_0010__n1) so there's no collision — no need to route by assay here.
+  let src=override[fileName]||`gallery/${enc(curColl)}/${enc(stem)}/${fileName}.png`;
+  // Only Step 4's own plot.png has a "_clean" sibling (see the Stats toggle's
+  // own comment above, near LS_STATS) — "panels" (representative-figure PNGs
+  // from build_representative_panels.py) reuses this same fileName==='plot'
+  // convention but was never rendered in two variants, so gate on the step
+  // base id too, not just the filename.
+  if(fileName==='plot' && !statsState && stepBase(curColl)==='step4_summary'){
+    src = src.replace(/\.png$/, '_clean.png');
+  }
+  return `<div class="cell${extraCls?' '+extraCls:''}"><div class="cap">${cap}</div><div class="imgbox"><img class="zt" loading="lazy" src="${src}" alt="${cap}"></div></div>`;
+}
+function compositeCell(stem,suffix,channels){
+  channels = channels || ['dapi','gfp','red'];
+  const layers=channels.map(ch=>{
+    const src=`gallery/${enc(curColl)}/${enc(stem)}/${ch}${suffix}.png`;
+    return `<img class="ch-${ch}${chState[ch]?'':' off'}" loading="lazy" src="${src}">`;
+  }).join('');
+  const bar=`<div class="chtog">`+
+    channels.map(c=>`<button data-ch="${c}"${chState[c]?'':' class="off"'}>${c[0].toUpperCase()}</button>`).join('')+
+    `</div>`;
+  return `<div class="cell comp"><div class="cap">${bar}</div><div class="stack zt">${layers}</div></div>`;
+}
+function fociSchematicCell(item,suffix){
+  // ROI + foci (analysis input): the schematic (nucleus outline + ingested
+  // foci fills) is the always-on baseline; toggling G/R blends the real gfp/
+  // red crop in underneath via the same mix-blend-mode:screen stack the
+  // composite tile uses, so the schematic's yellow outline/purple/cyan foci
+  // markers stay visible on top (screen-blending a mostly-black overlay onto
+  // colour content only ADDS brightness, never hides anything under it).
+  // Uses its OWN roiChState (default off — "Default: foci schematic as now"),
+  // not the composite panel's chState (default on) — see roiChState's own
+  // comment for why sharing state would be wrong here.
+  const stem=item.stem;
+  const schemFile=suffix?'foci_schematic_full':'foci_schematic';
+  const channels=['gfp','red'];
+  const layers=channels.map(ch=>{
+    const src=`gallery/${enc(curColl)}/${enc(stem)}/${ch}${suffix}.png`;
+    return `<img data-roich="${ch}" class="${roiChState[ch]?'':'off'}" loading="lazy" src="${src}">`;
+  }).join('');
+  const schemSrc=`gallery/${enc(curColl)}/${enc(stem)}/${schemFile}.png`;
+  const bar=`<div class="roichtog">`+
+    channels.map(c=>`<button data-roich="${c}"${roiChState[c]?'':' class="off"'}>${c[0].toUpperCase()}</button>`).join('')+
+    `</div>`;
+  return `<div class="cell foci"><div class="cap">ROI + foci (analysis input)${bar}</div>`+
+         `<div class="stack zt">${layers}<img loading="lazy" src="${schemSrc}"></div></div>`;
+}
+
+// display-mode switch (Step 3 "colocalization" page only, gated by manifest's
+// hasDisplayModes): all = today's all-channels+merge view; gr = GFP+red only, no
+// DAPI anywhere (composite rebuilt from just the gfp/red layer PNGs — no new
+// render.py output needed for this mode); foci = a clean black-background
+// schematic of only the nucleus ROI + the foci masks the analysis actually used
+// (render.py's foci_schematic/foci_schematic_full).
+const LS_DISP = 'med1ar_dispmode_v1';
+let dispMode = localStorage.getItem(LS_DISP) || 'all';
+function saveDispMode(){ localStorage.setItem(LS_DISP, dispMode); }
+function dispModeBar(item){
+  const m=stepDataForItem(item);
+  if(!m || !m.hasDisplayModes) return '';
+  const opts=[['all','All channels + merge'],['gr','Green + Red'],['foci','Foci only']];
+  return `<div class="viewbar"><div class="modetog">`+
+    opts.map(([v,label])=>`<button data-disp="${v}" class="${dispMode===v?'on':''}">${label}</button>`).join('')+
+    `</div></div>`;
+}
+
+function chanCaption(name,assay){
+  // GFP is always GFP; DAPI is always DAPI; the red channel's display name
+  // depends on THIS ITEM's own assay (MED1 / RNAPOLII / PLA) — not a single
+  // global "current assay", since several assays' items can be shown together.
+  return name==='red' ? redLabel(assay).toUpperCase() : name.toUpperCase();
+}
+function chanCell(item,name,suffix){
+  return panelCell(item,name+suffix,chanCaption(name,item.assay));
+}
+function buildGrid(item){
+  const stem=item.stem;
+  const m=stepDataForItem(item);
+  const pt=m.panelType;
+  const full=viewScope==='full' && hasFullImage(item);
+  const suffix=full?'_full':'';
+  if(pt==='single'){
+    return panelCell(item, m.panels[0], m.panels[0].toUpperCase());
+  }
+  if(pt==='channels'){
+    return ['dapi','gfp','red','merge'].map(c=>chanCell(item,c,suffix)).join('')
+         + compositeCell(stem,suffix);
+  }
+  if(pt==='channels_overlay'){
+    // Detected-foci tile — the ROI + ingested GFP/red foci (post hole-fill,
+    // clipped to this nucleus) the analysis actually operates on, purple=GFP /
+    // cyan=partner matching the overlay convention; render.py already renders
+    // and copies foci_schematic(_full).png alongside every other channel-crop
+    // panel for step1/2/3, so this is a first-class, always-available view —
+    // not buried behind the display-mode switch below (that switch still also
+    // offers it as an isolated "foci only" view, unchanged).
+    const fociTile = fociSchematicCell(item, suffix);
+    if(m.hasDisplayModes && dispMode==='foci'){
+      // "What the analysis saw" in isolation: no raw channel imagery at all,
+      // just the schematic on its own.
+      return fociTile;
+    }
+    if(m.hasDisplayModes && dispMode==='gr'){
+      // Green+red only: no dapi tile, no flat merge tile (merge.png has DAPI
+      // baked in and can't be un-mixed client-side) — the live composite CAN
+      // drop the dapi layer entirely, so that's "their overlay" here.
+      return ['gfp','red'].map(c=>chanCell(item,c,suffix)).join('')
+           + compositeCell(stem,suffix,['gfp','red'])
+           + fociTile;
+    }
+    // The foci/coloc overlay is inherently crop-scale (it annotates THIS nucleus's
+    // detected foci) — no full-field equivalent, so it's only shown in crop scope.
+    const overlayTile = full ? '' : panelCell(item,'overlay','OVERLAY','ov');
+    // Reference-vs-ours comparison tiles: full scope only (cellSens's own export
+    // is a full-field image, so it only lines up pixel-for-pixel there), and only
+    // once render.py has actually produced them for this run.
+    const refTiles = (full && m.hasFociReference)
+      ? panelCell(item,'green_ref','GREEN REF (cellSens)','ref')
+        + panelCell(item,'red_ref',`${redLabel(item.assay)} REF (cellSens)`,'ref')
+        + panelCell(item,'foci_full','OUR FOCI','ref')
+      : '';
+    return overlayTile
+         + ['dapi','gfp','red','merge'].map(c=>chanCell(item,c,suffix)).join('')
+         + compositeCell(stem,suffix)
+         + fociTile
+         + refTiles;
+  }
+  return '';
+}
+
+function applyChannelVis(){
+  document.getElementById('main').querySelectorAll('.stack img').forEach(img=>{
+    // The foci-schematic overlay layer in a .stack has no ch-* class (always
+    // on, never toggled — see fociSchematicCell) — skip it here.
+    const m=img.className.match(/ch-(\w+)/);
+    if(!m) return;
+    img.classList.toggle('off',!chState[m[1]]);
+  });
+  document.querySelectorAll('.chtog button').forEach(b=>b.classList.toggle('off',!chState[b.dataset.ch]));
+}
+
+function fmtMetric(v){
+  if(v===null||v===undefined) return '—';
+  if(typeof v==='number' && !Number.isInteger(v)) return v.toFixed(4);
+  return String(v);
+}
+function renderMain(){
+  const imgs=visibleImages();
+  const main=document.getElementById('main');
+  if(!imgs.length){ main.innerHTML='<div class="empty">No items match the current filters.</div>'; return; }
+  const item=imgs[curIdx];
+  const stem=item.stem;
+  const md=metaFor(item);
+  let badge='';
+  if(md.verdict) badge=`<span class="badge ${md.verdict}">AUTO: ${md.verdict.toUpperCase()}</span>`;
+  // With more than one assay included, tag which assay this item belongs to
+  // right in the title — the sidebar already groups by assay, but the main
+  // panel should never leave you guessing which assay you're looking at.
+  let title='';
+  if(item.assay && includedAssayList().length>1){
+    title += `<span class="assaytag">${assayDisplayName(item.assay)}</span> `;
+  }
+  title += `<b>${md.sample_id||stem}</b>`;
+  if(md.nucleus_id!=null) title+=` — nucleus #${md.nucleus_id}`;
+  const subtitleBits=[];
+  if(md.replicate!=null) subtitleBits.push('Replicate '+md.replicate);
+  if(md.treatment) subtitleBits.push(md.treatment);
+  let html=`<div class="imgtitle">${title} &nbsp;·&nbsp; ${curIdx+1}/${imgs.length}`+
+    (subtitleBits.length?` &nbsp;·&nbsp; ${subtitleBits.join(' · ')}`:'')+badge+`</div>`;
+  const metrics=md.metrics||{};
+  const mkeys=Object.keys(metrics);
+  const metricsHtml = mkeys.length
+    ? '<div class="metrics">'+mkeys.map(k=>`<span><b>${k}</b>: ${fmtMetric(metrics[k])}</span>`).join('')+'</div>'
+    : '';
+  const stepData=stepDataForItem(item);
+  const isRandomizationViz = !!stepData && stepData.panelType==='randomization_viz';
+  const isRandomizationSummary = !!stepData && stepData.panelType==='randomization_summary';
+  // Every other step keeps the raw-metrics row right under the title, as
+  // before — only the Randomization page relocates it (see initRandomizationViz,
+  // which appends metricsHtml as the last thing on the page, below the
+  // controls) so the title/verdict area stays about THIS nucleus's identity,
+  // not a wall of numbers, and the three columns are the first real content.
+  if(!isRandomizationViz) html+=metricsHtml;
+  html+=dispModeBar(item);
+  html+=viewbar(item);
+  html+= isRandomizationViz
+    ? `<div class="rv-wrap" id="rvWrap"></div>`
+    : isRandomizationSummary
+      ? `<div class="rs-wrap" id="rsWrap"></div>`
+      : `<div class="grid" id="grid">${buildGrid(item)}</div>`;
+  main.innerHTML=html;
+  if(isRandomizationViz){
+    initRandomizationViz(item, metricsHtml);
+  } else if(isRandomizationSummary){
+    initRandomizationSummary(item);
+  } else {
+    layoutGrid();
+    applyZoom();
+    applyChannelVis();
+  }
+}
+
+// ---- Randomization animated view (Part B) — lazy-loads a per-nucleus
+// "filmstrip" .js file (window.__FILMSTRIPS[stem]={...}, appended as a plain
+// <script src> tag — the SAME file://-safe pattern manifest.js itself uses,
+// never fetch/JSON, so this keeps working with zero server) and renders an
+// animated stage + null-distribution histogram + hero stats from it. Data
+// contract: see pipeline/randomization.py's FilmstripFrame and
+// step3_randomization.py's write_filmstrip. Only object_overlap is animated
+// here — it's the metric the filmstrip actually captures (see the module
+// docstring on why: green-on-red overlap is the one the vision statement is
+// about, and the only one with per-focus positions/flags recorded per draw).
+const RV_REDUCED_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+// Explicit JS rAF tween for green-focus motion (see rvGoToFrame) rather than a
+// CSS transition on the SVG transform attribute — Safari does not animate CSS
+// transitions on that attribute, only on the CSS transform PROPERTY, so a
+// transition there teleports instead of gliding. Driving Play off tween
+// completion (rvPlayStep) rather than a fixed setInterval also fixes the old
+// RV_PLAY_MS=350 < transition-duration=500 mismatch that caused overlapping draws.
+const RV_TWEEN_MS = 520;
+function rvEase(t){ return t<0.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2; }
+let rvState = {};              // stem -> {frameIdx(-1=observed), playing, positions, greenEls, greenIdx, tweenRAF}
+let rvHistGeom = null;         // {lo,hi,VBW} for the currently-mounted live histogram only — one view visible at a time
+function rvGetState(stem){
+  if(!rvState[stem]) rvState[stem] = {frameIdx:-1, playing:false, positions:null, greenEls:null, greenIdx:null, tweenRAF:null};
+  return rvState[stem];
+}
+function rvStop(stem){
+  const st=rvGetState(stem);
+  st.playing=false;
+  if(st.tweenRAF){ cancelAnimationFrame(st.tweenRAF); st.tweenRAF=null; }
+  const btn=document.getElementById('rvBtnPlay');
+  if(btn) btn.textContent='▶ Play';
+}
+
+// Every nucleus Step 1 selected appears in the Randomization step's own list
+// (matching Steps 1-3's coverage — see render.py::render_randomization_viz),
+// but only ones with a real object-mode result and enough foci actually have
+// a filmstrip. For the rest, a clear reason (from foci_flag) plus the real
+// foci counts, instead of a blank/broken stage.
+function rvNoDataMessage(item, meta){
+  const flag=meta.fociFlag;
+  const m=meta.metrics||{};
+  const nGfp=m.n_gfp_foci, nPartner=m.n_partner_foci;
+  const red=redLabel(item.assay).toUpperCase();
+  if(flag==='no_gfp_foci') return `No randomization — 0 GFP foci detected in this nucleus${nPartner!=null?` (${red} foci = ${nPartner})`:''}.`;
+  if(flag==='no_partner_foci') return `No randomization — 0 ${red} foci detected in this nucleus${nGfp!=null?` (GFP foci = ${nGfp})`:''}.`;
+  if(flag==='no_foci_either_channel') return `No randomization — 0 foci detected in either channel.`;
+  // n_gfp_foci/n_partner_foci are NaN (not 0) here — Step 2 never ran for
+  // this nucleus's image at all, a genuinely different case from a real
+  // zero-foci measurement (see step3_randomization.py::_placeholder_row).
+  if(flag==='missing_step2_masks') return `No foci data — Step 2 masks are missing for this nucleus (its image was skipped upstream at Step 2, most often a missing cellSens overlay export; see this assay's own run_log.txt for the exact reason).`;
+  if(flag==='error') return 'No randomization — an error occurred while processing this nucleus (see run_log.txt).';
+  const counts=(nGfp!=null && nPartner!=null) ? ` (GFP foci = ${nGfp}, ${red} foci = ${nPartner})` : '';
+  return `No animated randomization data for this nucleus${counts || ' (see config.yaml randomization.viz.nuclei)'}.`;
+}
+
+// ---- Right-column null-test panel — one histogram + segmented metric-swap
+// control instead of a fixed grid of small multiples. object_overlap draws
+// LIVE into #rvHistSvg from data.nullDistribution (the filmstrip is the only
+// place per-draw values are captured — see the module docstring above);
+// every other metric shows step3_randomization.py's own pre-rendered
+// null-histogram PNG (already has the observed-value marker baked in — see
+// pipeline/viz.py::save_null_histogram). Hero stats (enrichment/z/p) always
+// read from meta.metrics — the SAME randomization_per_nucleus.csv columns for
+// every metric (see render.py::render_randomization_viz's NULL_TEST_METRIC_COLS)
+// — so the hero panel works identically for any selected metric, whether or
+// not a filmstrip loaded for this nucleus.
+// MOC leads (the primary/default metric — see rvCurMetricKey), then the
+// other five in their prior order.
+const RV_METRICS = [
+  {key:'moc', prefix:'moc', assetKey:'hist_moc', label:'MOC'},
+  {key:'obj_overlap', prefix:'obj_overlap', assetKey:'hist_obj_overlap', label:'Object overlap'},
+  {key:'m1_object', prefix:'m1_object', assetKey:'hist_m1_object', label:'M1'},
+  {key:'m2_object', prefix:'m2_object', assetKey:'hist_m2_object', label:'M2'},
+  {key:'nn_mean_um', prefix:'nn_mean_um', assetKey:'hist_nn_mean_um', label:'NN mean distance'},
+  {key:'nn_within_frac', prefix:'nn_within_frac', assetKey:'hist_nn_within_frac', label:'NN within-threshold'},
+];
+// object_overlap counts as available whenever EITHER a filmstrip exists (live
+// draw, preferred — see rvSelectMetric) OR its own static PNG exists (same
+// non-live fallback every other metric uses) — a nucleus can have the static
+// object-mode histogram without a filmstrip if randomization.viz.enabled was
+// off for that run, so this metric shouldn't disappear from the segmented
+// control just because the animation wasn't captured.
+function rvAvailableMetrics(meta, hasAnim){
+  const ov=meta.srcOverride||{};
+  return RV_METRICS.filter(m => (m.key==='obj_overlap' && hasAnim) || !!ov[m.assetKey]);
+}
+function rvCurMetricKey(available){
+  if(!available.length) return null;
+  const saved=localStorage.getItem(LS_RV_METRIC);
+  if(available.some(m=>m.key===saved)) return saved;
+  // No valid saved choice yet: MOC is the primary/default metric (not
+  // object overlap) — falls back to whatever IS available for a nucleus
+  // that happens to have no MOC asset.
+  return available.some(m=>m.key==='moc') ? 'moc' : available[0].key;
+}
+function rvCostesText(m){
+  const parts=[];
+  if(m.pearson_r_costes_p!=null){
+    const sig=!!m.pearson_r_costes_significant;
+    parts.push(`Pearson's r — <b>${sig?'significant':'not significant'}</b> (Costes p=${Number(m.pearson_r_costes_p).toFixed(3)})`);
+  }
+  if(m.M1_costes_p!=null){
+    const sig=!!m.M1_costes_significant;
+    parts.push(`M1 — <b>${sig?'significant':'not significant'}</b> (Costes p=${Number(m.M1_costes_p).toFixed(3)})`);
+  }
+  return parts.length
+    ? `Costes' block-scramble test (intensity-based, not object-based — see Step 3b): ${parts.join('; ')}.`
+    : '';
+}
+function rvBuildCcfHtml(meta){
+  const ov=meta.srcOverride||{};
+  const costesText=rvCostesText(meta.metrics||{});
+  if(!ov.ccf && !costesText) return '';
+  return `<div class="rv-section rv-ccf-section">`+
+    `<div class="rv-section-label">Van Steensel cross-correlation (registration check)</div>`+
+    (ov.ccf ? `<img class="rv-ccf-img" loading="lazy" src="${ov.ccf}" alt="Van Steensel CCF">` : '')+
+    (costesText ? `<div class="rv-costes">${costesText}</div>` : '')+
+    `</div>`;
+}
+function rvBuildRightSkeleton(item, available, curKey){
+  if(!available.length) return '';
+  const metricBar = available.length>1
+    ? `<div class="rv-metricbar" id="rvMetricBar">`+
+        available.map(m=>`<button data-rvmetric="${m.key}" class="${m.key===curKey?'on':''}">${m.label}</button>`).join('')+
+      `</div>`
+    : '';
+  return `<div class="rv-section">`+
+    `<div class="rv-section-label">Null-distribution test</div>`+
+    metricBar+
+    `<div class="rv-histbox">`+
+      `<svg class="rv-hist-svg off" id="rvHistSvg" viewBox="0 0 480 150" preserveAspectRatio="xMidYMid meet"></svg>`+
+      `<img class="rv-hist-img off" id="rvHistImg" alt="">`+
+    `</div>`+
+    `<div class="rv-hist-caption" id="rvHistCaption"></div>`+
+    `</div>`+
+    `<div class="rv-section rv-hero" id="rvHero"></div>`+
+    `<details class="rv-how"><summary>How this works</summary>`+
+    `<p>The ${redLabel(item.assay).toUpperCase()} (red) foci are held fixed. The GFP (green) foci are repeatedly moved to new random positions inside the nucleus, and each time we measure the selected metric for that random arrangement. <b>Observed</b> is what was actually measured, no shuffling at all. The further the observed value sits into the tail of that random distribution, the less likely it is to be chance.</p>`+
+    `</details>`;
+}
+function rvWireMetricBar(item, meta, available){
+  document.querySelectorAll('#rvMetricBar button').forEach(btn=>{
+    btn.onclick=()=>{
+      const key=btn.dataset.rvmetric;
+      localStorage.setItem(LS_RV_METRIC, key);
+      const data=(window.__FILMSTRIPS||{})[item.stem] || null;
+      rvSelectMetric(item, meta, data, key, available);
+    };
+  });
+}
+function rvSelectMetric(item, meta, data, key, available){
+  const m=(available||RV_METRICS).find(x=>x.key===key) || RV_METRICS[0];
+  document.querySelectorAll('#rvMetricBar button').forEach(b=>b.classList.toggle('on', b.dataset.rvmetric===key));
+  const svg=document.getElementById('rvHistSvg');
+  const img=document.getElementById('rvHistImg');
+  const cap=document.getElementById('rvHistCaption');
+  const isLive = m.key==='obj_overlap' && !!data;
+  if(isLive){
+    if(img){ img.classList.add('off'); img.removeAttribute('src'); }
+    if(svg) svg.classList.remove('off');
+    rvBuildHistogram(data);
+    const st=rvGetState(item.stem);
+    const frame = st.frameIdx<0 ? data.observed : data.frames[st.frameIdx];
+    if(frame) rvMoveHistMarker(frame.objectOverlap);
+    if(cap) cap.textContent = `Each bar is how often that much overlap happened across ${(data.nRandomizations||0).toLocaleString()} random shuffles of the GFP foci (red foci never move). The bold line marks the real, observed overlap.`;
+  } else {
+    if(svg){ svg.classList.add('off'); svg.innerHTML=''; }
+    const src=(meta.srcOverride||{})[m.assetKey];
+    if(img){
+      if(src){ img.src=src; img.alt=m.label; img.classList.remove('off'); }
+      else { img.classList.add('off'); img.removeAttribute('src'); }
+    }
+    const nRand=(meta.metrics||{}).n_randomizations;
+    if(cap) cap.textContent = `Null distribution for ${m.label.toLowerCase()}${nRand!=null?` across ${Number(nRand).toLocaleString()} random shuffles`:''}. The marked line is the real, observed value.`;
+  }
+  rvRenderHero(meta, m.key);
+}
+
+// The real microscopy crop for this nucleus — the SAME dapi/gfp/red/merge
+// panels Steps 1-3 already show (copied in by render.py::render_randomization_viz
+// from Step 1's own crop, never re-rendered), so the animated dot schematic
+// and null histograms below sit next to the actual cell. Shown whenever the
+// nucleus has it (every selected nucleus does, regardless of whether it also
+// has a randomization result) — deliberately NOT wired into the zoom/pan
+// system the main grid uses (.zt/applyZoom): this is a small fixed-size
+// reference row, not the page's primary interactive content.
+function rvBuildImageHtml(item, meta){
+  const ov=meta.srcOverride||{};
+  const tiles=[['dapi','DAPI'],['gfp','GFP'],['red',redLabel(item.assay).toUpperCase()],['merge','MERGE']]
+    .filter(([k])=>ov[k]);
+  if(!tiles.length) return '';
+  return `<div class="rv-section rv-real-section">`+
+    `<div class="rv-section-label">Real microscopy image (this nucleus)</div>`+
+    `<div class="rv-real-grid">`+
+    tiles.map(([k,cap])=>`<div class="cell"><div class="cap">${cap}</div><div class="imgbox"><img loading="lazy" src="${ov[k]}" alt="${cap}"></div></div>`).join('')+
+    `</div></div>`;
+}
+
+// Three top-aligned columns (see .rv-animblock): left = real microscopy image
+// (rvBuildImageHtml, no async dependency), middle = the interactive stage
+// (only once the filmstrip loads, or a graceful placeholder), right = the
+// null-test histogram/metric-swap/hero/CCF panel (rvBuildRightSkeleton —
+// also no async dependency: metric availability and hero stats come from
+// meta.metrics/meta.srcOverride, already in the manifest; only object_overlap's
+// LIVE view needs the lazy-loaded filmstrip, see rvSelectMetric).
+function initRandomizationViz(item, metricsHtml){
+  const stem=item.stem;
+  const wrap=document.getElementById('rvWrap');
+  if(!wrap) return;
+  const meta=metaFor(item);
+  const hasAnim=!!(meta.srcOverride||{}).filmstrip;
+  const imageHtml=rvBuildImageHtml(item, meta);
+  const available=rvAvailableMetrics(meta, hasAnim);
+  const ccfHtml=rvBuildCcfHtml(meta);
+  if(!hasAnim && !available.length && !ccfHtml){
+    // A legitimate no-foci-data case (see rvNoDataMessage) — shown
+    // prominently (.rv-nodata, not the tiny generic .empty style used for
+    // transient "Loading…" placeholders below) so it reads as "this cell
+    // genuinely has nothing to randomize," not a broken page. The raw
+    // metrics row (metricsHtml, see renderMain) is still shown at the
+    // bottom here too — it's a reference row independent of whether this
+    // nucleus has animated randomization data.
+    wrap.innerHTML=`${imageHtml}<div class="rv-nodata">${rvNoDataMessage(item, meta)}</div>${metricsHtml||''}`;
+    return;
+  }
+  // low_n_gfp_foci still gets a full real randomization result (see
+  // step3_randomization.py — only the NO_FOCI_FLAGS blank the null-test
+  // columns) — a caution banner, not the no-data page.
+  const cautionHtml = meta.fociFlag==='low_n_gfp_foci'
+    ? `<div class="rv-caution">Randomization run, but very few GFP foci (n=${meta.metrics.n_gfp_foci}): interpret with caution.</div>`
+    : '';
+  const curKey=rvCurMetricKey(available);
+  const midPlaceholder = hasAnim ? 'Loading animation…' : 'No animated view for this nucleus (randomization.viz was off for this run, or no filmstrip was built for it).';
+  // metricsHtml (the raw n_gfp_foci/obj_overlap_*/moc_*/... reference row —
+  // see renderMain) is relocated here, as the LAST thing on the page, below
+  // the whole three-column block — a quiet full-width reference row, not
+  // the first thing seen under the title.
+  wrap.innerHTML = cautionHtml + `<div class="rv-animblock">`+
+    `<div class="rv-col rv-col-left">${imageHtml}</div>`+
+    `<div class="rv-col rv-col-mid" id="rvMidCol"><div class="rv-section"><div class="empty" style="padding:20px 10px">${midPlaceholder}</div></div></div>`+
+    `<div class="rv-col rv-col-right">${rvBuildRightSkeleton(item, available, curKey)}${ccfHtml}</div>`+
+    `</div>`+
+    (metricsHtml||'');
+  rvWireMetricBar(item, meta, available);
+  if(curKey) rvSelectMetric(item, meta, null, curKey, available);
+  if(!hasAnim) return;
+  if(window.__FILMSTRIPS && window.__FILMSTRIPS[stem]){
+    rvRenderReady(item, meta, window.__FILMSTRIPS[stem], available);
+    return;
+  }
+  const s=document.createElement('script');
+  s.src=meta.srcOverride.filmstrip;
+  s.onload=()=>{
+    // The user may have navigated to a different nucleus/step while this was
+    // in flight — only render if this stem is still the one on screen; the
+    // data is now cached in window.__FILMSTRIPS regardless, so revisiting it
+    // later hits the fast path above instead of reloading.
+    const imgs=visibleImages();
+    const stillCurrent = curColl==='randomization_viz' && imgs[curIdx] && imgs[curIdx].stem===stem;
+    if(!stillCurrent) return;
+    const data=window.__FILMSTRIPS && window.__FILMSTRIPS[stem];
+    const mid=document.getElementById('rvMidCol');
+    if(data) rvRenderReady(item, meta, data, available);
+    else if(mid) mid.innerHTML='<div class="rv-section"><div class="empty" style="padding:20px 10px">Filmstrip data missing for this nucleus.</div></div>';
+  };
+  s.onerror=()=>{ const mid=document.getElementById('rvMidCol'); if(mid) mid.innerHTML='<div class="rv-section"><div class="empty" style="padding:20px 10px">Failed to load animation data.</div></div>'; };
+  document.body.appendChild(s);
+}
+
+function rvRenderReady(item, meta, data, available){
+  const stem=item.stem;
+  const mid=document.getElementById('rvMidCol');
+  if(!mid) return;
+  rvStop(stem);
+  const st=rvGetState(stem);
+  st.frameIdx=-1; st.positions=null; st.greenEls=null; st.greenIdx=null;
+  mid.innerHTML=rvBuildStageHtml(item, data);
+  const controlsBar=document.getElementById('rvControlsBar');
+  if(controlsBar) controlsBar.innerHTML=rvBuildControlsHtml(data);
+  rvWireControls(item, data);
+  rvGoToFrame(item, data, -1);  // calm, true starting state — see Part C's "reads instantly" goal
+  // Object overlap becomes selectable LIVE only once the filmstrip has
+  // actually loaded — if it's the currently-selected metric, upgrade the
+  // right column's static-PNG fallback to the live drawn histogram in place.
+  // (Re-selecting any OTHER metric here would just re-render identical
+  // content and needlessly replay the hero count-up animation.)
+  const curKey=rvCurMetricKey(available);
+  if(curKey==='obj_overlap') rvSelectMetric(item, meta, data, curKey, available);
+}
+
+// A focus's own exact traced boundary (step3_randomization.py::
+// _focus_local_shape) — centroid-relative points, so drawing it anywhere is
+// one <g transform="translate(cx,cy)"> around a <polygon> whose own `points`
+// never change; only the translate moves per frame (see rvGoToFrame). The
+// rare focus whose boundary trace failed (empty shape — logged server-side,
+// not silently dropped) gets a small neutral square instead of vanishing —
+// deliberately NOT a circle, so it still reads as "shape unavailable" rather
+// than looking like real traced data.
+const RV_SHAPE_FALLBACK = '-0.6,-0.6 0.6,-0.6 0.6,0.6 -0.6,0.6';
+function rvShapePoints(shape){
+  return (shape && shape.length) ? shape.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ') : RV_SHAPE_FALLBACK;
+}
+
+// Middle column only — the interactive stage + controls. The histogram/hero/
+// how-it-works/CCF markup that used to live in this same returned block now
+// lives in the right column, built independently by rvBuildRightSkeleton
+// (see initRandomizationViz) since it no longer depends on this data loading.
+function rvBuildStageHtml(item, data){
+  const W=data.width, H=data.height;
+  const nucleusPts=(data.nucleusOutline||[]).map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ');
+  const redCircles=(data.redFoci||[]).map(f=>
+    `<g class="rv-red" transform="translate(${f.cx},${f.cy})"><polygon points="${rvShapePoints(f.shape)}"></polygon></g>`
+  ).join('');
+  const greenShapesData=data.greenShapes||[];
+  const greenCircles=(data.greenLabels||[]).map((lab,i)=>
+    `<g class="rv-green" data-i="${i}" transform="translate(0,0)"><polygon points="${rvShapePoints(greenShapesData[i])}"></polygon></g>`
+  ).join('');
+  const nFrames=(data.frames||[]).length;
+  // outlineOk/fociConfinementOk are only ever explicitly false — old
+  // filmstrips built before these checks existed simply omit the field,
+  // which must not trigger a false warning. Checked in this order because
+  // fociConfinementOk is defined as outlineOk AND every centroid inside the
+  // (possibly-broken) outline — a broken outline already explains an
+  // "outside" reading on its own, so showing both would be redundant. A
+  // confinement failure with a GOOD outline should never happen in practice
+  // (see step3_randomization.py::_polygon_from_mask's dilation fix and its
+  // real-data audit) — this is a regression tripwire, not an expected state.
+  const outlineWarn = data.outlineOk===false
+    ? `<div class="rv-outline-warn">Nucleus outline check failed for this cell — the drawn shape may not be the complete boundary (see run_log.txt). Foci positions and null-test stats are unaffected; only this outline drawing is flagged.</div>`
+    : (data.fociConfinementOk===false
+      ? `<div class="rv-outline-warn">Foci confinement check failed for this cell — at least one real or randomized focus renders outside the drawn nucleus outline (see run_log.txt). Placement itself is unaffected (foci are always confined to the true nucleus mask); only this drawing is flagged.</div>`
+      : '');
+  // Real GFP/red channel images, embedded as base64 by step3_randomization.py
+  // at the SAME native crop resolution (W x H) as this SVG's own viewBox —
+  // NOT render.py's letterboxed 360x360 panel PNGs, which use a different,
+  // incompatible coordinate convention and would misregister here. Off by
+  // default (rvChState) — a deliberately different default than the
+  // composite/ROI+foci panels — dimmed via opacity+screen-blend when toggled
+  // on, so the dots/outline drawn after them (later in DOM order) stay readable.
+  const chImages = ['gfp','red'].map(ch=>{
+    const src = ch==='gfp' ? data.gfpImage : data.redImage;
+    if(!src) return '';
+    return `<image class="rv-chimg${rvChState[ch]?' on':''}" data-rvch="${ch}" href="${src}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"></image>`;
+  }).join('');
+  const chToggleBar = (data.gfpImage || data.redImage)
+    ? `<div class="rvchtog">`+
+        ['gfp','red'].map(c=>`<button data-rvch="${c}"${rvChState[c]?'':' class="off"'}>${c[0].toUpperCase()}</button>`).join('')+
+      `</div>`
+    : '';
+  return `<div class="rv-section">
+      ${outlineWarn}
+      ${chToggleBar}
+      <div class="rv-stagebox"><svg class="rv-svg" id="rvSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+        ${chImages}
+        <polygon class="rv-nucleus" points="${nucleusPts}"></polygon>
+        ${redCircles}
+        ${greenCircles}
+      </svg></div>
+      <div class="rv-readout rv-live" id="rvLiveReadout"></div>
+      <div id="rvControlsBar"></div>
+    </div>`;
+}
+
+// Play/Observed-Random/scrub controls — rendered into #rvControlsBar, which
+// rvBuildStageHtml places directly under the stage + live readout, inside
+// the SAME .rv-section as the animation — so the middle column reads
+// compactly top-aligned (stage -> caption -> controls) with no gap below
+// it, matching the left/right columns. rvWireControls finds these by
+// element ID, so it needs no changes for where this markup ends up.
+function rvBuildControlsHtml(data){
+  const nFrames=(data.frames||[]).length;
+  return `<div class="rv-controls">
+      <div class="rv-toggle">
+        <button id="rvBtnObserved">Observed (real)</button>
+        <button id="rvBtnRandom">Random draw</button>
+      </div>
+      <button id="rvBtnPlay">▶ Play</button>
+      <input type="range" class="rv-scrub" id="rvScrub" min="0" max="${Math.max(nFrames-1,0)}" value="0"${nFrames?'':' disabled'}>
+      <span class="rv-readout" id="rvFrameLabel"></span>
+    </div>`;
+}
+
+function rvWireControls(item, data){
+  const stem=item.stem;
+  const st=rvGetState(stem);
+  const nFrames=(data.frames||[]).length;
+  const btnObs=document.getElementById('rvBtnObserved');
+  const btnRand=document.getElementById('rvBtnRandom');
+  const btnPlay=document.getElementById('rvBtnPlay');
+  const scrub=document.getElementById('rvScrub');
+  if(btnObs) btnObs.onclick=()=>{ rvStop(stem); rvGoToFrame(item,data,-1); };
+  if(btnRand) btnRand.onclick=()=>{ rvGoToFrame(item,data, st.frameIdx<0?0:st.frameIdx); };
+  document.querySelectorAll('.rvchtog button').forEach(btn=>{
+    btn.onclick=()=>{ const c=btn.dataset.rvch; rvChState[c]=!rvChState[c]; saveRvCh(); applyRvChannelVis(); };
+  });
+  applyRvChannelVis();
+  if(btnPlay) btnPlay.onclick=()=>{
+    if(st.playing){ rvStop(stem); return; }
+    if(!nFrames) return;
+    st.playing=true;
+    btnPlay.textContent='⏸ Pause';
+    rvPlayStep(item, data);
+  };
+  // Scrubbing fires oninput continuously while dragging — snap instantly
+  // rather than queuing a tween per intermediate value (spec allows either;
+  // snapping keeps the slider feeling responsive under a fast drag).
+  if(scrub) scrub.oninput=()=>{ rvStop(stem); rvGoToFrame(item,data,parseInt(scrub.value,10),{snap:true}); };
+}
+
+// Play advances one frame at a time, chaining off each tween's own
+// completion (onDone) rather than a fixed setInterval — so the visual pace
+// IS the tween duration, never racing ahead of or lagging behind it (the old
+// RV_PLAY_MS=350 vs. 500ms CSS-transition mismatch this replaces).
+function rvPlayStep(item, data){
+  const stem=item.stem;
+  const st=rvGetState(stem);
+  if(!st.playing) return;
+  const nFrames=(data.frames||[]).length;
+  if(!nFrames) return;
+  const next = st.frameIdx<0 ? 0 : (st.frameIdx+1)%nFrames;
+  rvGoToFrame(item, data, next, {onDone:()=>{ if(st.playing) rvPlayStep(item, data); }});
+}
+
+// Moves every green focus to its new-frame position with an explicit JS rAF
+// tween (opts.onDone fires on completion; opts.snap skips straight to it) —
+// NOT a CSS transition on the SVG transform attribute, which Safari does not
+// animate (only the CSS transform PROPERTY animates there; see the .rv-green
+// CSS comment). The very first frame shown for a nucleus snaps instantly
+// (no prior position to fly in from — "reads instantly", not a fly-in from
+// the origin); prefers-reduced-motion also always snaps.
+function rvGoToFrame(item, data, idx, opts){
+  opts = opts || {};
+  const stem=item.stem;
+  const st=rvGetState(stem);
+  const isObserved = idx<0;
+  const frame = isObserved ? data.observed : data.frames[idx];
+  if(!frame){ if(opts.onDone) opts.onDone(); return; }
+  st.frameIdx=idx;
+
+  const svg=document.getElementById('rvSvg');
+  if(svg){
+    if(!st.greenEls){
+      st.greenEls=Array.from(svg.querySelectorAll('.rv-green'));
+      st.greenIdx=st.greenEls.map(el=>parseInt(el.dataset.i,10));
+    }
+    const els=st.greenEls, idxs=st.greenIdx;
+    const targets=idxs.map(i=>{ const pos=(frame.centroids||[])[i]; return pos ? {x:pos[0], y:pos[1]} : null; });
+    const overlapped=idxs.map(i=>!!((frame.overlapped||[])[i]));
+    const firstRender = !st.positions;
+    const starts = firstRender ? targets.map(t=>t||{x:0,y:0}) : st.positions;
+    if(st.tweenRAF){ cancelAnimationFrame(st.tweenRAF); st.tweenRAF=null; }
+    const finish=()=>{
+      els.forEach((el,i)=>{
+        const t=targets[i];
+        // The <g>'s own points never change (its child <polygon> is the
+        // focus's fixed exact shape) — only this translate moves, the same
+        // rigid-translation model the randomization itself uses.
+        if(t) el.setAttribute('transform',`translate(${t.x.toFixed(2)},${t.y.toFixed(2)})`);
+        el.classList.toggle('rv-overlap', overlapped[i]);
+      });
+      st.positions = targets.map((t,i)=> t || starts[i]);
+      st.tweenRAF=null;
+      if(opts.onDone) opts.onDone();
+    };
+    if(firstRender || opts.snap || RV_REDUCED_MOTION){
+      finish();
+    } else {
+      const t0=performance.now();
+      const step=(now)=>{
+        const p=Math.min(1,(now-t0)/RV_TWEEN_MS);
+        const e=rvEase(p);
+        els.forEach((el,i)=>{
+          const s=starts[i], t=targets[i]||s;
+          const x=s.x+(t.x-s.x)*e, y=s.y+(t.y-s.y)*e;
+          el.setAttribute('transform',`translate(${x.toFixed(2)},${y.toFixed(2)})`);
+        });
+        if(p<1){ st.tweenRAF=requestAnimationFrame(step); }
+        else { finish(); }
+      };
+      st.tweenRAF=requestAnimationFrame(step);
+    }
+  } else if(opts.onDone) opts.onDone();
+
+  const pct = frame.objectOverlap!=null ? (frame.objectOverlap*100).toFixed(1) : '—';
+  const live=document.getElementById('rvLiveReadout');
+  if(live) live.innerHTML = isObserved
+    ? `<b>Observed (real):</b> ${pct}% of GFP foci overlap a ${redLabel(item.assay).toUpperCase()} focus`
+    : `<b>Random draw:</b> ${pct}% of GFP foci overlap a ${redLabel(item.assay).toUpperCase()} focus (a would-be chance arrangement)`;
+
+  const label=document.getElementById('rvFrameLabel');
+  if(label) label.textContent = isObserved ? 'showing: real arrangement' : `draw ${idx+1} of ${data.frames.length} sampled`;
+
+  const scrub=document.getElementById('rvScrub');
+  if(scrub && !isObserved) scrub.value=String(idx);
+
+  const btnObs=document.getElementById('rvBtnObserved');
+  const btnRand=document.getElementById('rvBtnRandom');
+  if(btnObs) btnObs.classList.toggle('on', isObserved);
+  if(btnRand) btnRand.classList.toggle('on', !isObserved);
+
+  rvMoveHistMarker(frame.objectOverlap);
+}
+
+function rvBuildHistogram(data){
+  const svg=document.getElementById('rvHistSvg');
+  if(!svg) return;
+  const values=(data.nullDistribution||[]).filter(v=>v!=null);
+  const observed=(data.stats && data.stats.observed!=null) ? data.stats.observed
+    : (data.observed && data.observed.objectOverlap);
+  if(!values.length){ rvHistGeom=null; svg.innerHTML=''; return; }
+  let lo=Math.min.apply(null, observed!=null?values.concat([observed]):values);
+  let hi=Math.max.apply(null, observed!=null?values.concat([observed]):values);
+  if(hi<=lo) hi=lo+1;
+  const pad=(hi-lo)*0.06 || 0.05;
+  lo-=pad; hi+=pad;
+  const nBins=32;
+  const binW=(hi-lo)/nBins;
+  const counts=new Array(nBins).fill(0);
+  values.forEach(v=>{
+    let idx=Math.floor((v-lo)/binW);
+    if(idx<0) idx=0; if(idx>=nBins) idx=nBins-1;
+    counts[idx]++;
+  });
+  const maxCount=Math.max.apply(null, counts.concat([1]));
+
+  const VBW=480, VBH=150, padB=18, padT=22, plotH=VBH-padB-padT;
+  const sig = !!(data.stats && data.stats.p!=null && data.stats.p<0.05);
+  const tailCls = sig ? 'rv-tail-sig' : 'rv-tail-ns';
+  const statusColor = sig ? 'var(--rv-good)' : 'var(--rv-neutral)';
+  const xOf=v=>((v-lo)/(hi-lo))*VBW;
+
+  const barsFinal=[];
+  for(let i=0;i<nBins;i++){
+    const x0=xOf(lo+i*binW), x1=xOf(lo+(i+1)*binW);
+    const bh=plotH*(counts[i]/maxCount);
+    const binCenter=lo+(i+0.5)*binW;
+    // object_overlap is always higher-is-more-colocalized, so the tail "as
+    // extreme as observed" is everything at/above it — matches
+    // step3_randomization.py's save_null_histogram shading direction.
+    const isTail = observed!=null && binCenter>=observed;
+    barsFinal.push({x:x0+0.4, y:VBH-padB-bh, w:Math.max(x1-x0-0.8,0.5), h:bh, cls:isTail?tailCls:''});
+  }
+  const baseY=VBH-padB;
+  const barsSvg=barsFinal.map((b,i)=>
+    `<rect class="rv-bar ${b.cls}" data-i="${i}" x="${b.x.toFixed(1)}" y="${(RV_REDUCED_MOTION?b.y:baseY).toFixed(1)}" width="${b.w.toFixed(1)}" height="${(RV_REDUCED_MOTION?b.h:0).toFixed(1)}"></rect>`
+  ).join('');
+
+  let obsLine='';
+  if(observed!=null){
+    const ox=xOf(observed);
+    const labelX=Math.min(Math.max(ox,72),VBW-72);
+    obsLine = `<line class="rv-obsline" x1="${ox.toFixed(1)}" y1="${padT}" x2="${ox.toFixed(1)}" y2="${VBH-padB}" stroke="${statusColor}"></line>`+
+      `<text x="${labelX.toFixed(1)}" y="${padT-8}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${statusColor}">REAL OVERLAP — HERE</text>`;
+  }
+  const markerX=xOf(observed!=null?observed:lo);
+  const marker=`<polygon class="rv-marker" id="rvHistMarker" points="0,${(VBH-padB+2)} -5,${VBH-2} 5,${VBH-2}" fill="var(--accent)" transform="translate(${markerX.toFixed(1)},0)"></polygon>`;
+
+  svg.innerHTML = barsSvg + obsLine + marker;
+  rvHistGeom = {lo, hi, VBW};
+
+  if(!RV_REDUCED_MOTION){
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      svg.querySelectorAll('.rv-bar').forEach((el,i)=>{
+        const b=barsFinal[i];
+        el.style.transition=`height .55s cubic-bezier(.2,.8,.2,1) ${(i*6)}ms, y .55s cubic-bezier(.2,.8,.2,1) ${(i*6)}ms`;
+        el.setAttribute('y', b.y.toFixed(1));
+        el.setAttribute('height', b.h.toFixed(1));
+      });
+    }));
+  }
+}
+function rvMoveHistMarker(value){
+  const marker=document.getElementById('rvHistMarker');
+  if(!marker || !rvHistGeom || value==null) return;
+  const x=((value-rvHistGeom.lo)/(rvHistGeom.hi-rvHistGeom.lo))*rvHistGeom.VBW;
+  marker.setAttribute('transform', `translate(${x.toFixed(1)},0)`);
+}
+
+function rvCountUp(el, from, to, fmt, duration){
+  duration = duration || 900;
+  if(RV_REDUCED_MOTION){ el.textContent=fmt(to); return; }
+  const t0=performance.now();
+  function step(t){
+    const p=Math.min(1,(t-t0)/duration);
+    const eased=1-Math.pow(1-p,3);
+    el.textContent=fmt(from+(to-from)*eased);
+    if(p<1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// Reads enrichment/z/p straight from meta.metrics (randomization_per_nucleus.csv,
+// via render.py's NULL_TEST_METRIC_COLS) rather than the filmstrip's own
+// data.stats — the SAME columns exist for every metric, not just object
+// overlap, so this works identically regardless of which metric the
+// segmented control has selected, and even before/without a filmstrip
+// loading (see rvSelectMetric). enrichment is already direction-corrected at
+// the source (pipeline/randomization.py::_null_stats: observed/null_mean for
+// higher-is-better metrics, null_mean/observed for nn_mean_um where lower is
+// better) — so >=1 always means "more colocalized than chance" here, for any metric.
+function rvRenderHero(meta, key){
+  const hero=document.getElementById('rvHero');
+  if(!hero) return;
+  const m=RV_METRICS.find(x=>x.key===key) || RV_METRICS[0];
+  const met=meta.metrics||{};
+  const observed=met[`${m.prefix}_observed`], enrichment=met[`${m.prefix}_enrichment`],
+        z=met[`${m.prefix}_z`], p=met[`${m.prefix}_p`];
+  if(observed==null){
+    hero.innerHTML='<div class="rv-hero-sub">No null-test stats available for this metric on this nucleus.</div>';
+    return;
+  }
+  const sig = p!=null && p<0.05;
+  const cls = sig ? 'rv-good' : 'rv-neutral';
+  let heroNum=null, heroText=null;
+  if(enrichment!=null && isFinite(enrichment) && enrichment>0){
+    if(enrichment>=1){ heroNum=enrichment; heroText=v=>`${v.toFixed(1)}× more colocalized than chance`; }
+    else { heroNum=1/enrichment; heroText=v=>`${v.toFixed(1)}× less colocalized than chance`; }
+  }
+  const nRand=met.n_randomizations||0;
+  // Reconstruct the empirical count from the stored p-value (see
+  // pipeline/randomization.py::_null_stats' continuity-corrected formula,
+  // p=(n_as_extreme+1)/(n_valid+1)) — the raw counts aren't themselves
+  // carried in the CSV, only the derived stats.
+  const nAsExtreme = p!=null ? Math.max(0, Math.round(p*(nRand+1) - 1)) : null;
+  const nBeaten = nAsExtreme!=null ? Math.max(nRand-nAsExtreme, 0) : null;
+
+  hero.innerHTML =
+    `<div class="rv-hero-num ${cls}" id="rvHeroNum">—</div>`+
+    `<div class="rv-hero-sub" id="rvHeroSub"></div>`+
+    `<div class="rv-hero-sentence">${sig
+      ? 'The real value is significantly different from what random chance would produce.'
+      : 'The real value is not significantly different from what random chance would produce.'}</div>`;
+
+  const subEl=document.getElementById('rvHeroSub');
+  if(subEl){
+    subEl.textContent = `z = ${z!=null?Number(z).toFixed(2):'—'}`+
+      (nBeaten!=null ? `   ·   more extreme than ${nBeaten.toLocaleString()} of ${nRand.toLocaleString()} random shuffles` : '');
+  }
+  const numEl=document.getElementById('rvHeroNum');
+  if(numEl){
+    if(heroNum!=null && isFinite(heroNum)) rvCountUp(numEl, 1, heroNum, v=>heroText(v));
+    else numEl.textContent='—';
+  }
+}
+
+// ---- Randomization Summary — the group-level companion to the per-nucleus
+// Randomization page above: one item per assay (like Panels' one-image-per-
+// assay pattern), built entirely client-side from the summaryData JSON
+// payload render.py::render_randomization_summary already aggregated (no
+// null distributions recomputed here, just means/SEM/percent-significant
+// over already-computed per-nucleus enrichment/z/p). Shares the header's
+// Combined/Separate-replicates toggle (step4Mode/LS_STEP4_MODE) with Step 4
+// verbatim — same control, same persisted choice — rather than inventing a
+// second one.
+const RS_REPLICATE_COLORS = ['#4477AA','#EE6677','#228833','#CCBB44','#AA3377','#66CCEE'];
+const LS_RS_METRIC = 'med1ar_rs_metric_v1';
+const LS_RS_READOUT = 'med1ar_rs_readout_v1';
+let rsMetric = localStorage.getItem(LS_RS_METRIC) || null;
+let rsReadout = localStorage.getItem(LS_RS_READOUT) || 'enrichment';
+
+function rsMean(arr){ return arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : null; }
+function rsSem(arr){
+  if(arr.length<2) return 0;
+  const m=rsMean(arr);
+  const variance=arr.reduce((a,b)=>a+(b-m)*(b-m),0)/(arr.length-1);
+  return Math.sqrt(variance/arr.length);
+}
+
+function initRandomizationSummary(item){
+  const wrap=document.getElementById('rsWrap');
+  if(!wrap) return;
+  const meta=metaFor(item);
+  const sd=meta.summaryData;
+  const metricKeys=sd?Object.keys(sd.metrics):[];
+  if(!sd || !metricKeys.length){
+    wrap.innerHTML='<div class="empty">No randomization summary data for this assay (run step3_randomization.py first).</div>';
+    return;
+  }
+  if(!rsMetric || !metricKeys.includes(rsMetric)) rsMetric=metricKeys[0];
+  wrap.innerHTML=rsBuildHtml(metricKeys, sd);
+  rsWireControls(item, sd, metricKeys);
+  rsRenderBody(sd);
+}
+
+function rsBuildHtml(metricKeys, sd){
+  const opts=metricKeys.map(k=>`<option value="${k}"${k===rsMetric?' selected':''}>${sd.metrics[k].label}</option>`).join('');
+  return `
+    <div class="rs-controls">
+      <span class="chiplabel">Metric:</span>
+      <select id="rsMetricSel">${opts}</select>
+      <div class="rv-toggle" id="rsReadoutTog">
+        <button data-rsread="enrichment" class="${rsReadout==='enrichment'?'on':''}">Enrichment</button>
+        <button data-rsread="z" class="${rsReadout==='z'?'on':''}">Z-score</button>
+      </div>
+    </div>
+    <div id="rsBody"></div>`;
+}
+
+function rsWireControls(item, sd){
+  const sel=document.getElementById('rsMetricSel');
+  if(sel) sel.onchange=()=>{ rsMetric=sel.value; localStorage.setItem(LS_RS_METRIC, rsMetric); rsRenderBody(sd); };
+  document.querySelectorAll('#rsReadoutTog button').forEach(b=>{
+    b.onclick=()=>{
+      rsReadout=b.dataset.rsread; localStorage.setItem(LS_RS_READOUT, rsReadout);
+      document.querySelectorAll('#rsReadoutTog button').forEach(x=>x.classList.toggle('on', x===b));
+      rsRenderBody(sd);
+    };
+  });
+}
+
+// Every nucleus for one treatment, across ALL replicates, each tagged with
+// its own replicate — the single data model both Combined (pool everything
+// into one VEH/DHT pair, dots colour-coded by replicate) and Separate
+// (one column per (replicate,treatment)) build their columns from, so a
+// dot's replicate/colour never depends on which mode is currently shown.
+function rsCollectDots(sd, metricKey, treatment){
+  const byGroup=sd.metrics[metricKey].byGroup;
+  const dots=[];
+  sd.replicates.forEach(r=>{
+    (byGroup[`${r}|${treatment}`]||[]).forEach(row=>dots.push({...row, replicate:r}));
+  });
+  return dots;
+}
+function rsBuildColumns(sd, metricKey){
+  const treatOrder=['VEH','DHT'];
+  if(step4Mode==='separate'){
+    const cols=[];
+    sd.replicates.forEach(r=>{
+      treatOrder.forEach(t=>{
+        const dots=(sd.metrics[metricKey].byGroup[`${r}|${t}`]||[]).map(d=>({...d, replicate:r}));
+        cols.push({label:`Rep${r}\n${t}`, treatment:t, dots});
+      });
+    });
+    return cols;
+  }
+  return treatOrder.map(t=>({label:t, treatment:t, dots:rsCollectDots(sd, metricKey, t)}));
+}
+
+function rsRenderBody(sd){
+  const body=document.getElementById('rsBody');
+  if(!body) return;
+  const metricKey=rsMetric;
+  const columns=rsBuildColumns(sd, metricKey);
+  const label=sd.metrics[metricKey].label;
+  const metricTitle = `${label} (GFP vs ${sd.redLabel})`;
+  const readoutLabel = rsReadout==='enrichment' ? 'chance-corrected enrichment (observed / null mean)' : 'z-score';
+  const modeNote = step4Mode==='combined' ? 'replicates pooled, colour-coded by replicate' : 'replicates shown separately';
+  const barH=30, barTop=10;
+  body.innerHTML = `
+    <div class="rs-section">
+      <div class="rs-section-label">${metricTitle} — ${readoutLabel} per nucleus (${modeNote})</div>
+      <svg class="rs-dot-svg" viewBox="0 0 780 320" preserveAspectRatio="xMidYMid meet">${rsBuildDotSvg(columns, rsReadout)}</svg>
+      ${rsBuildLegend(sd)}
+    </div>
+    <div class="rs-section">
+      <div class="rs-section-label">% of cells above chance (empirical p &lt; 0.05) — ${metricTitle}</div>
+      ${rsBuildSigTable(columns)}
+      <svg class="rs-bar-svg" viewBox="0 0 480 ${columns.length*barH+barTop*2}" preserveAspectRatio="xMidYMid meet">${rsBuildSigBars(columns, barH, barTop)}</svg>
+    </div>`;
+}
+
+function rsBuildDotSvg(columns, readout){
+  const W=780,H=320,padL=54,padR=20,padT=26,padB=56;
+  const plotW=W-padL-padR, plotH=H-padT-padB;
+  const baseline = readout==='enrichment' ? 1 : 0;
+  const vals=[baseline];
+  columns.forEach(c=>c.dots.forEach(d=>{ const v=d[readout]; if(v!=null && isFinite(v)) vals.push(v); }));
+  let lo=Math.min.apply(null,vals), hi=Math.max.apply(null,vals);
+  if(hi<=lo) hi=lo+1;
+  const pad=(hi-lo)*0.12 || 0.1;
+  lo-=pad; hi+=pad;
+  const yOf=v => padT + plotH - ((v-lo)/(hi-lo))*plotH;
+  const colW = columns.length ? plotW/columns.length : plotW;
+
+  let svg=`<line class="rs-baseline" x1="${padL}" y1="${yOf(baseline).toFixed(1)}" x2="${W-padR}" y2="${yOf(baseline).toFixed(1)}" stroke="var(--dim)" stroke-dasharray="3,3"></line>`;
+  [lo+pad*0.3, baseline, hi-pad*0.3].forEach(v=>{
+    svg += `<text x="${(padL-8).toFixed(1)}" y="${yOf(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle" class="rs-group-label">${v.toFixed(2)}</text>`;
+  });
+  svg += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H-padB}" stroke="var(--line)"></line>`;
+
+  columns.forEach((col,ci)=>{
+    const cx=padL+colW*(ci+0.5);
+    const colVals=col.dots.map(d=>d[readout]).filter(v=>v!=null && isFinite(v));
+    col.dots.forEach(d=>{
+      const v=d[readout]; if(v==null || !isFinite(v)) return;
+      const jitter=(Math.random()-0.5)*Math.min(colW*0.5,40);
+      const color=RS_REPLICATE_COLORS[(d.replicate-1)%RS_REPLICATE_COLORS.length];
+      svg += `<circle cx="${(cx+jitter).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3" fill="${color}" opacity="0.75"></circle>`;
+    });
+    if(colVals.length){
+      const m=rsMean(colVals), se=rsSem(colVals);
+      svg += `<line x1="${cx.toFixed(1)}" y1="${yOf(m-se).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yOf(m+se).toFixed(1)}" stroke="#fff" stroke-width="1.4"></line>`;
+      svg += `<line x1="${(cx-15).toFixed(1)}" y1="${yOf(m).toFixed(1)}" x2="${(cx+15).toFixed(1)}" y2="${yOf(m).toFixed(1)}" stroke="#fff" stroke-width="2.6"></line>`;
+    }
+    col.label.split('\n').forEach((ln,li)=>{
+      svg += `<text x="${cx.toFixed(1)}" y="${(H-padB+16+li*12).toFixed(1)}" text-anchor="middle" class="rs-group-label">${ln}</text>`;
+    });
+    svg += `<text x="${cx.toFixed(1)}" y="${(padT-10).toFixed(1)}" text-anchor="middle" class="rs-group-label">n=${colVals.length}</text>`;
+  });
+  return svg;
+}
+
+function rsBuildLegend(sd){
+  return `<div class="rs-legend">${sd.replicates.map(r=>
+    `<span class="rs-legend-item"><span class="rs-legend-dot" style="background:${RS_REPLICATE_COLORS[(r-1)%RS_REPLICATE_COLORS.length]}"></span>Rep${r}</span>`
+  ).join('')}</div>`;
+}
+
+function rsBuildSigTable(columns){
+  const rows=columns.map(c=>{
+    const withP=c.dots.map(d=>d.p).filter(p=>p!=null);
+    const n=withP.length;
+    const nSig=withP.filter(p=>p<0.05).length;
+    const pct=n?(100*nSig/n):null;
+    const vals=c.dots.map(d=>d.enrichment).filter(v=>v!=null && isFinite(v));
+    const m=rsMean(vals), se=rsSem(vals);
+    return `<tr><td>${c.label.replace('\n',' ')}</td><td>${n}</td><td>${m!=null?m.toFixed(2)+' ± '+se.toFixed(2):'—'}</td><td>${pct!=null?pct.toFixed(0)+'% ('+nSig+'/'+n+')':'—'}</td></tr>`;
+  }).join('');
+  return `<table class="rs-table"><thead><tr><th>Group</th><th>N</th><th>Mean enrichment ± SEM</th><th>% above chance</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function rsBuildSigBars(columns, rowH, padT){
+  const W=480, padL=110, padR=50;
+  let svg='';
+  columns.forEach((c,i)=>{
+    const withP=c.dots.map(d=>d.p).filter(p=>p!=null);
+    const n=withP.length;
+    const nSig=withP.filter(p=>p<0.05).length;
+    const pct=n?nSig/n:0;
+    const y=padT+i*rowH;
+    const barW=(W-padL-padR)*pct;
+    svg += `<text x="${(padL-8).toFixed(1)}" y="${(y+rowH*0.62).toFixed(1)}" text-anchor="end" class="rs-group-label">${c.label.replace('\n',' ')}</text>`;
+    svg += `<rect x="${padL}" y="${(y+4).toFixed(1)}" width="${(W-padL-padR).toFixed(1)}" height="${(rowH-12).toFixed(1)}" fill="#1a1a1a"></rect>`;
+    svg += `<rect x="${padL}" y="${(y+4).toFixed(1)}" width="${barW.toFixed(1)}" height="${(rowH-12).toFixed(1)}" fill="var(--accent)"></rect>`;
+    svg += `<text x="${(padL+(W-padL-padR)+8).toFixed(1)}" y="${(y+rowH*0.62).toFixed(1)}" class="rs-group-label">${n?Math.round(pct*100)+'%':'—'}</text>`;
+  });
+  return svg;
+}
+
+function move(d){
+  const imgs=visibleImages(); if(!imgs.length) return;
+  curIdx=Math.max(0,Math.min(imgs.length-1,curIdx+d));
+  renderSide();renderMain();
+}
+
+// ---- Synced zoom/pan across ALL panels (ported from SM_Data_Viewer, unchanged) ----
+let zS=1, zX=0, zY=0;
+function boxSize(){ const b=document.querySelector('.imgbox,.stack'); return b?b.getBoundingClientRect().width:0; }
+function clampPan(){ const B=boxSize(); const min=B*(1-zS); zX=Math.min(0,Math.max(min,zX)); zY=Math.min(0,Math.max(min,zY)); if(zS<=1){zX=0;zY=0;} }
+function applyZoom(){
+  clampPan();
+  document.querySelectorAll('.zt').forEach(el=>{ el.style.transform=`translate(${zX}px,${zY}px) scale(${zS})`; });
+  const z=document.getElementById('zlvl'); if(z) z.textContent=zS.toFixed(1)+'×';
+}
+function resetZoom(){ zS=1;zX=0;zY=0;applyZoom(); }
+
+// ---- Auto layout: pick column count that maximises panel size & fills the window (ported, unchanged) ----
+const CAP_H=30;
+function layoutGrid(){
+  const main=document.getElementById('main');
+  const grid=main.querySelector('.grid'); if(!grid) return;
+  const n=grid.children.length; if(!n) return;
+  const csm=getComputedStyle(main);
+  const W=main.clientWidth - parseFloat(csm.paddingLeft) - parseFloat(csm.paddingRight);
+  const H=main.getBoundingClientRect().bottom - grid.getBoundingClientRect().top - 8;
+  const gap=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap'))||10;
+  let best=0,bestC=n;
+  for(let c=1;c<=n;c++){
+    const r=Math.ceil(n/c);
+    const cw=(W-(c-1)*gap)/c;
+    const ch=(H-(r-1)*gap)/r - CAP_H;
+    const s=Math.min(cw,ch);
+    if(s>best){best=s;bestC=c;}
+  }
+  best=Math.max(60,Math.floor(best));
+  grid.style.gridTemplateColumns=`repeat(${bestC}, ${best}px)`;
+}
+let _lt; window.addEventListener('resize',()=>{ cancelAnimationFrame(_lt); _lt=requestAnimationFrame(layoutGrid); });
+
+document.getElementById('main').addEventListener('wheel',e=>{
+  const box=e.target.closest('.imgbox,.stack'); if(!box) return;
+  e.preventDefault();
+  const r=box.getBoundingClientRect();
+  const cx=e.clientX-r.left, cy=e.clientY-r.top;
+  const f=e.deltaY<0?1.2:1/1.2;
+  const ns=Math.min(20,Math.max(1,zS*f));
+  zX=cx-(cx-zX)*(ns/zS); zY=cy-(cy-zY)*(ns/zS); zS=ns;
+  applyZoom();
+},{passive:false});
+
+let dragging=false,dsx=0,dsy=0;
+document.getElementById('main').addEventListener('mousedown',e=>{
+  const box=e.target.closest('.imgbox,.stack'); if(!box||zS<=1) return;
+  dragging=true; dsx=e.clientX-zX; dsy=e.clientY-zY;
+  box.classList.add('drag'); e.preventDefault();
+});
+window.addEventListener('mousemove',e=>{ if(!dragging)return; zX=e.clientX-dsx; zY=e.clientY-dsy; applyZoom(); });
+window.addEventListener('mouseup',()=>{ dragging=false; document.querySelectorAll('.drag').forEach(el=>el.classList.remove('drag')); });
+document.getElementById('resetzoom').onclick=resetZoom;
+document.getElementById('graytog').onclick=()=>{ grayState=!grayState; localStorage.setItem(LS_GRAY, grayState?'1':'0'); applyGrayState(); };
+applyGrayState();
+document.getElementById('statstog').onclick=()=>{ statsState=!statsState; localStorage.setItem(LS_STATS, statsState?'1':'0'); applyStatsState(); renderMain(); };
+applyStatsState();
+
+document.getElementById('main').addEventListener('click',e=>{
+  const b=e.target.closest('.chtog button');
+  if(b){ const c=b.dataset.ch; chState[c]=!chState[c]; saveCh(); applyChannelVis(); return; }
+  const rb=e.target.closest('.roichtog button');
+  if(rb){ const c=rb.dataset.roich; roiChState[c]=!roiChState[c]; saveRoiCh(); applyRoiChannelVis(); return; }
+  const sb=e.target.closest('.modetog button[data-scope]');
+  if(sb){ viewScope=sb.dataset.scope; renderMain(); return; }
+  const db=e.target.closest('.modetog button[data-disp]');
+  if(db){ dispMode=db.dataset.disp; saveDispMode(); renderMain(); }
+});
+
+document.getElementById('fRep').onchange=()=>{
+  const cacheKey=includedAssayList().slice().sort().join('+')||'none';
+  localStorage.setItem(LS_REP_PREFIX+cacheKey, document.getElementById('fRep').value);
+  curIdx=0;renderSide();renderMain();
+};
+document.getElementById('fTreat').onchange=()=>{curIdx=0;renderSide();renderMain();};
+document.getElementById('fVerdict').onchange=()=>{curIdx=0;renderSide();renderMain();};
+
+document.querySelectorAll('#step4mode button').forEach(btn=>{
+  btn.onclick=()=>{
+    step4Mode=btn.dataset.s4;
+    saveStep4Mode();
+    updateStep4ModeBar();
+    curIdx=0;renderSide();renderMain();
+  };
+});
+
+document.getElementById('helpbtn').onclick=()=>document.getElementById('help').classList.toggle('on');
+document.getElementById('help').addEventListener('click',()=>document.getElementById('help').classList.remove('on'));
+
+document.addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='?'){e.preventDefault();document.getElementById('help').classList.toggle('on');return;}
+  if(k==='escape'){document.getElementById('help').classList.remove('on');return;}
+  if(k==='arrowdown'||k==='s'){e.preventDefault();move(1);}
+  else if(k==='arrowup'||k==='w'){e.preventDefault();move(-1);}
+  else if(k==='0'){e.preventDefault();resetZoom();}
+});
+
+if(DATA.__assays.length===1){
+  const name=assayDisplayName(DATA.__assays[0]);
+  document.title=`${name} Viewer`;
+  const brandEl=document.querySelector('.brand');
+  if(brandEl) brandEl.textContent=`${name} Viewer`;
+} else {
+  document.title='Multi-Assay Foci Colocalization Viewer';
+}
+buildAssayChips();buildRepSelect();buildCollSelect();onCollChange();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "MED1 / RNAPOLII / PLA Foci Colocalization Pipeline"
+type: software
+authors:
+  - family-names: Pinette
+    given-names: Nicholas
+    affiliation: "Vancouver Prostate Centre / Nada Lallous Lab"
+date-released: "2026-07-22"
+version: "1.0.0"
+abstract: >
+  A reproducible image-analysis pipeline that measures foci-based colocalization
+  between AR-GFP and a red-channel partner assay (MED1, RNAPOLII, or PLA) in
+  prostate cancer cell nuclei, comparing Vehicle and DHT treatment. Nucleus
+  selection and foci detection are taken from analyst-reviewed cellSens exports;
+  all intensity values and colocalization statistics are computed from the raw
+  OME-TIFF pixel data. See METHODS.md for the full methods description.

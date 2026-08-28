@@ -1,0 +1,238 @@
+# =====================================================================================
+# Live nucleus-selection / foci-ingest parameters — EDIT THIS FILE to tune.
+# Author: Nicholas Pinette (Vancouver Prostate Centre / Lallous Lab)
+#
+# The pipeline (step1_extract_nuclei.py, step2_ingest_foci.py,
+# validate_cellsens_ingest.py) loads this exact file at the start of every run.
+# Change a number, save, and re-run — nothing here is cached or hard-coded
+# elsewhere. foci_params.default.yaml (sibling file) is the checked-in reference
+# copy: diff against it, or restore this file to the defaults with:
+#   cp foci_params.default.yaml foci_params.yaml
+#
+# The `partner` block below is the shared starting point for all three assays'
+# red-channel partner (MED1, RNAPOLII, or PLA — see config.yaml's `assays` block
+# for which applies to a given run). These numbers were measured against real
+# MED1 cellSens exports; expect to retune them once real RNAPOLII/PLA data exists
+# and validate_cellsens_ingest.py shows the shared thresholds don't fit that
+# assay's own colour/brightness profile.
+#
+# See README.md ("Configuration") for what each knob does, in plain language, and the
+# exact cellSens overlay -> our-parameter mapping.
+# =====================================================================================
+
+gfp:
+  # GFP/green-channel foci INGEST (Step 2). Reads GREEN FOCI QUANT/*_GREEN.png
+  # (paths.data_root/<assay>/rep<N>/GREEN FOCI QUANT/): cellSens's PURPLE foci
+  # markers within a red-outlined nucleus ROI. Independent from partner below —
+  # nothing here affects the red-channel partner's ingest, and vice versa. See
+  # pipeline/cellsens_ingest.py for the full algorithm.
+  #
+  # --- foci colour rule (purple: R and B channels high, G low) ---
+  foci_min_val: 100.0
+  # A pixel counts as a candidate focus pixel only if BOTH its R and B values exceed
+  # this. Measured directly on real FOCI QUANT files (a sample field: R,B both
+  # comfortably >150 on true purple marker pixels, background G-channel-rendered
+  # pixels have R=B=0) — 100 sits well clear of both populations.
+  foci_min_diff: 40.0
+  # AND each of R, B must exceed the G channel by at least this much. Guards against
+  # a bright green-background pixel with a little R/B noise being miscounted.
+  # --- hole-fill: larger foci are hollow rings, not solid dots (cellSens marks the
+  # rim, not the centre) — fixed on ingest, not left as-is ---
+  hole_fill: true
+  # Master switch. Leave true — see the module docstring in pipeline/cellsens_ingest.py
+  # for why this matters for the overlap math (a ring's "area" and "which pixels
+  # count as this focus" are both wrong until filled).
+  max_gap_close_px: 2
+  # Morphological closing radius (px) applied to each focus's own raw pixels BEFORE
+  # binary_fill_holes, so a ring with a small break in its rim closes into a
+  # genuinely enclosed loop first (fill_holes only fills pixels with no path to the
+  # background — an open ring doesn't qualify without this). Applied per-focus, in a
+  # local crop containing ONLY that focus's own pixels, so it can never bridge two
+  # separate nearby foci into one regardless of this radius — see
+  # extract_foci_labels's docstring.
+  # --- sanity bounds on the filled focus (drop obvious noise / artifacts) ---
+  min_focus_area_um2: 0.02
+  # ~3 px at this dataset's pixel size. Drops 1-2px antialiasing specks that pass the
+  # colour rule but aren't a real marker.
+  max_focus_area_um2: 2.0
+  # ~320 px. Generous headroom above the largest hollow-filled focus observed in
+  # initial sampling (~150px) — catches a genuinely anomalous merged-blob artifact
+  # without clipping a real large focus. Revisit if the full-dataset ingest log shows
+  # foci hitting this ceiling.
+  min_circularity: 0.4
+  # 4*pi*area/perimeter^2 of the FILLED focus, 1.0 = perfect circle. Looser than the
+  # 0.7 the old self-detection used for its own manufactured circles — these are
+  # cellSens's own markers, not something we're constructing, and real ones aren't
+  # always a clean circle. Drops obvious thin-line/smear artifacts per spec ("keep
+  # foci round"), not fussy about minor roundness imperfections.
+  # --- nucleus ROI: the red outline around the nucleus cellSens analyzed ---
+  outline_min_r: 180.0
+  outline_max_g: 60.0
+  outline_max_b: 60.0
+  # Pure-red-family pixel rule for outline CANDIDATES. On its own this also matches
+  # unrelated bright background texture in the RED FOCI QUANT export (see
+  # pipeline/cellsens_ingest.py's module docstring) — never used directly as a mask,
+  # always followed by closing + fill + the nucleus size filter below, which is what
+  # actually isolates the real outline.
+  outline_close_radius_px: 3
+  # Closing radius (px) to bridge the outline's own stair-stepped/anti-aliased gaps
+  # into one continuous ring before filling. Applied globally per overlay (not
+  # per-component, since candidate fragments aren't yet grouped into "one ring" at
+  # this stage) — safe because any two genuinely distinct outlined nuclei in the
+  # same field are always far more than this radius apart.
+  nucleus_min_area_um2: 25.0
+  nucleus_max_area_um2: 400.0
+  # These bounds are only used here to keep this channel's own OUTLINE extraction
+  # (still run, for the Step 1 cross-check) from picking up background debris — the
+  # actual analysis nucleus is the analyst's own selected ROI from Step 1
+  # (nucleus_roi block below), not this channel's own outline.
+  detection:
+    # Our own foci DETECTION (pipeline/foci_detect.py) — used instead of (or
+    # alongside) the cellSens ingest above when config.yaml's
+    # foci_source.gfp is "detected" or "both". Runs directly on the raw TIFF,
+    # restricted to Step 1's selected-nucleus mask; entirely independent of
+    # the cellSens ingest block above (changing one never affects the other).
+    # Calibrated against real MED1 PARTNER-channel data: an early version
+    # of these defaults badly
+    # over-detected — it drew an outline around nearly the whole nucleoplasm
+    # texture instead of discrete puncta, traced to (a) running the adaptive
+    # threshold on an already-background-subtracted image, which made it
+    # trivially permissive almost everywhere (fixed — see
+    # pipeline/foci_detect.py's module docstring), and (b) min_prominence
+    # being set ~30x too low for this dataset's actual raw-intensity scale.
+    # These values were re-measured directly against 11 real nuclei's own
+    # cellSens-confirmed foci (peak intensity, and peak-minus-local-background
+    # "prominence," at several top-hat radii) before being set here. GFP
+    # hasn't had the same per-channel calibration pass yet (cellSens already
+    # covers GFP well — this feature exists for partner's missed puncta) — it
+    # shares partner's now-calibrated values as its own starting point,
+    # expect to retune once a real GFP-specific comparison exists.
+    tophat_radius_px: 4
+    # White top-hat structuring-element radius (px) — real cellSens-confirmed
+    # foci in this dataset measure ~2.8px median diameter (~1.4px radius); 4px
+    # gave the best real focus-vs-background separation of the radii tried
+    # (2/3/4/6px) when used as the seeding/prominence surface below.
+    adaptive_block_size_px: 15
+    # skimage.filters.threshold_local block size (px, forced odd), run on the
+    # RAW crop — the actual "adaptive threshold" step, mirroring cellSens's
+    # own "Global 2" adaptive-threshold behaviour (see config.yaml's
+    # foci_source comment for the cellSens settings this maps from). Only
+    # gates the CANDIDATE mask (which peaks get considered at all) — the real
+    # discrimination is min_prominence below, measured on a separate top-hat
+    # surface, not this local-threshold pass.
+    adaptive_offset: 250.0
+    # Subtracted from the local mean when building that per-pixel threshold
+    # (raw intensity units).
+    intensity_floor: 5000.0
+    # Absolute raw-intensity floor a pixel must ALSO clear — mirrors cellSens's
+    # own literal minimum setting (e.g. "GFP min 2500"), rescaled to this
+    # dataset's own raw 16-bit intensity range (measured nucleoplasm
+    # background median ~3800, p99 ~16000-20000; real foci peaks measured
+    # 15000-27000) rather than cellSens's literal UI number, which is
+    # calibrated to a different export/display scale. A coarse gate only —
+    # min_prominence below does the real separating.
+    min_focus_area_um2: 0.02
+    max_focus_area_um2: 2.0
+    # Same bounds as the cellSens ingest block above, for direct comparability
+    # between the two sources' foci counts.
+    min_circularity: 0.5
+    # 4*pi*area/perimeter^2 of the detected blob, 1.0 = perfect circle —
+    # slightly stricter than the ingest block's 0.4 (we're actively
+    # constructing these shapes via watershed, not parsing a human/cellSens
+    # marker, so a well-formed detector run can afford to be pickier about
+    # roundness per spec ("round, distinct puncta only").
+    min_prominence: 9000.0
+    # A candidate blob's own peak value on the top-hat surface (raw intensity
+    # units) — how far it stands above its own immediate local background.
+    # THE key discriminator, not adaptive_offset above. Measured directly: real
+    # cellSens-confirmed foci's own prominence at tophat_radius_px=4 was
+    # p10=8480-12015 (median 13000-16000) across 11 real nuclei; background
+    # nucleoplasm's own p99 was 9300-11100 over the same nuclei. 9000 sits
+    # just below the real-foci p10 range and close to the background p99 —
+    # there's real overlap between the two distributions at this dataset's
+    # signal-to-background ratio (expected for genuine biological texture,
+    # not synthetic dots), so this threshold trades some recall on the
+    # faintest real foci for keeping background contamination low; lower it
+    # to catch more of the borderline-faint real signal at the cost of more
+    # false positives, or raise it for a cleaner but more conservative call.
+    min_distance_px: 3
+    # skimage.feature.peak_local_max's min_distance (px) — minimum separation
+    # between seed peaks before watershed splits touching puncta into
+    # distinct foci; roughly the smallest gap expected between two real,
+    # separate puncta at this dataset's pixel size.
+
+partner:
+  # The assay's red-channel partner (MED1 / RNAPOLII / PLA — see config.yaml's
+  # `assays` block) foci INGEST (Step 2). Independent from gfp above — every knob
+  # here can be tuned without changing a single GFP result. Reads
+  # RED FOCI QUANT/*_RED.png (paths.data_root/<assay>/rep<N>/RED FOCI QUANT/):
+  # cellSens's CYAN foci markers within a red-outlined nucleus ROI. Same
+  # architecture as gfp, but the colour rule is necessarily different (cyan: G and
+  # B high, R low) since that's the colour cellSens itself draws red-channel foci
+  # in, regardless of which assay it is.
+  foci_min_val: 90.0
+  # Measured directly on real MED1 RED FOCI QUANT files (a sample field: ~41 sane
+  # discrete foci at this threshold). Lower than gfp's 100 because MED1's real cyan
+  # marker pixels measured slightly dimmer than the purple ones on G/B. Shared
+  # starting point for RNAPOLII/PLA too — retune per-assay once real data exists.
+  foci_min_diff: 40.0
+  hole_fill: true
+  max_gap_close_px: 2
+  min_focus_area_um2: 0.02
+  max_focus_area_um2: 2.0
+  min_circularity: 0.4
+  outline_min_r: 180.0
+  outline_max_g: 60.0
+  outline_max_b: 60.0
+  outline_close_radius_px: 3
+  nucleus_min_area_um2: 25.0
+  nucleus_max_area_um2: 400.0
+  # Same starting values as gfp — only used for this channel's own OUTLINE
+  # cross-check extraction (see gfp's comment above), not the analysis nucleus
+  # itself.
+  detection:
+    # Our own foci DETECTION for the red-channel partner — same algorithm as
+    # gfp's own detection block above (see its comments for what each knob
+    # does and how these specific numbers were calibrated: measured directly
+    # against 11 real MED1-partner nuclei's own cellSens-confirmed foci, not
+    # guessed). This IS the channel this feature was built for (cellSens's
+    # adaptive threshold misses real partner puncta more than GFP's) — the
+    # values below are the ones actually validated, gfp's own block copies
+    # them as its starting point. Independent of gfp's own block; retune
+    # separately once RNAPOLII/PLA have their own real comparisons.
+    tophat_radius_px: 4
+    adaptive_block_size_px: 15
+    adaptive_offset: 250.0
+    intensity_floor: 5000.0
+    min_focus_area_um2: 0.02
+    max_focus_area_um2: 2.0
+    min_circularity: 0.5
+    min_prominence: 9000.0
+    min_distance_px: 3
+
+nucleus_roi:
+  # The analysis nucleus is the red outline drawn in cellSens (REF GOOD NUC/*.png,
+  # paths.data_root/<assay>/rep<N>/REF GOOD NUC/) — that selection IS the QC,
+  # already made by a human. No Cellpose, no QC gate, no nucleus-matching — every
+  # ROI found here IS an analysis nucleus.
+  outline_min_r: 180.0
+  outline_max_g: 60.0
+  outline_max_b: 60.0
+  # Pure-red-family pixel rule for outline candidates — same rule/values as the
+  # gfp/partner blocks' own outline extraction (measured on real MED1 files),
+  # reused here since REF GOOD NUC draws the selected outline the
+  # same way.
+  outline_close_radius_px: 3
+  # Closing radius (px), second pass only — see pipeline/cellsens_ingest.py's
+  # extract_nucleus_rois docstring for the two-pass design (accept already-closed
+  # rings first, with zero merge risk; only close genuinely-broken leftovers).
+  nucleus_min_area_um2: 25.0
+  nucleus_max_area_um2: 400.0
+  # Sanity bounds on the filled outline — separates a real selected nucleus from
+  # unrelated background debris after closing+filling (see the module docstring).
+  cross_check_min_overlap: 0.3
+  # Step 1 also extracts each image's nucleus outline from both foci-quant exports
+  # (their own red ROI, drawn independently by cellSens) purely as a sanity
+  # cross-check against REF GOOD NUC's outline — intersection / smaller-area must
+  # clear this fraction or the disagreement is logged. Never blocks anything: REF
+  # GOOD NUC's own outline is always what gets analyzed, per instruction.

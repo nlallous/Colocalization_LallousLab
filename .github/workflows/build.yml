@@ -1,0 +1,110 @@
+name: build-portable-artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+          - os: macos-14
+            artifact: macos-arm64
+          - os: macos-13
+            artifact: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Lint report (informational)
+        run: python -m ruff check . --output-format=concise
+        continue-on-error: true
+
+      - name: Generate icons
+        run: python installer/make_icons.py
+
+      - name: Build with PyInstaller
+        run: pyinstaller coloc.spec --noconfirm --clean
+
+      - name: Smoke test frozen app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\COLOC Pipeline\COLOC Pipeline.exe" `
+            -ArgumentList "--smoke-test" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "smoke test failed: $($p.ExitCode)" }
+
+      - name: Smoke test frozen app (macOS)
+        if: runner.os == 'macOS'
+        run: '"dist/COLOC Pipeline.app/Contents/MacOS/COLOC Pipeline" --smoke-test'
+
+      - name: Build Windows portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\COLOC Pipeline" `
+            -DestinationPath "dist\COLOC-Pipeline-${{ steps.version.outputs.version }}-win64-portable.zip"
+
+      - name: Build DMG
+        if: runner.os == 'macOS'
+        run: |
+          STAGE="$(mktemp -d)/COLOC Pipeline"
+          mkdir -p "$STAGE"
+          cp -R "dist/COLOC Pipeline.app" "$STAGE/"
+          cp installer/LAB_README.txt "$STAGE/READ ME FIRST.txt"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "COLOC Pipeline" -srcfolder "$STAGE" -ov -format UDZO \
+            "dist/COLOC-Pipeline-${{ steps.version.outputs.version }}-${{ matrix.artifact }}.dmg"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coloc-${{ matrix.artifact }}
+          path: |
+            dist/COLOC-Pipeline-*-portable.zip
+            dist/COLOC Pipeline/**
+            dist/COLOC-Pipeline-*.dmg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          fail_on_unmatched_files: true

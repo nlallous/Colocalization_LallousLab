@@ -1,0 +1,15 @@
+# Lint configuration for report-only verification before packaging (see plan).
+# The pipeline's numeric code is frozen — findings are reviewed, not auto-fixed.
+line-length = 120
+target-version = "py312"
+
+[lint]
+# E/W: pycodestyle, F: pyflakes — the "does this code have real defects" core.
+select = ["E", "W", "F"]
+# E501: long lines are pervasive in this repo's prose-heavy docstrings/comments
+# and harmless; enforcing it would force edits to frozen code.
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# Step scripts set matplotlib.use("Agg") before importing pyplot — E402 by design.
+"*.py" = ["E402"]
